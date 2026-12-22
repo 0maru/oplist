@@ -45,6 +45,7 @@ struct DashboardView: View {
             PresetEditor(desk: desk, preset: preset)
         }
         .sheet(isPresented: $desk.showingSettings) { SettingsView(desk: desk) }
+        .sheet(isPresented: $desk.showingLabelRules) { LabelRulesView(model: model) }
         .alert("「\(desk.deleting?.name ?? "")」を削除しますか？", isPresented: Binding(
             get: { desk.deleting != nil }, set: { if !$0 { desk.deleting = nil } }
         ), presenting: desk.deleting) { preset in
@@ -151,6 +152,7 @@ struct DashboardView: View {
                 }
                 Toggle("リポジトリ別に表示", isOn: Binding(get: { model.settings.groupByRepository }, set: model.setGrouping))
                 Toggle("最前面に固定", isOn: Binding(get: { model.settings.pinned }, set: { _ in model.togglePin() }))
+                Button("ラベルの表示ルール…", systemImage: "tag") { desk.showingLabelRules = true }
                 Button("設定…", systemImage: "gearshape") { desk.showingSettings = true }
             } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: 16, weight: .medium))

@@ -9,6 +9,7 @@ final class Desk {
     var editing: Preset?
     var deleting: Preset?
     var showingSettings = false
+    var showingLabelRules = false
     var find = false
     var filter = ""
     var focusRequest = 0
@@ -30,7 +31,7 @@ final class Desk {
     }
 
     var hasModal: Bool {
-        editing != nil || deleting != nil || showingSettings || openError || window?.attachedSheet != nil
+        editing != nil || deleting != nil || showingSettings || showingLabelRules || openError || window?.attachedSheet != nil
     }
 
     func choose(_ id: UUID) {

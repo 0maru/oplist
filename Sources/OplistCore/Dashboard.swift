@@ -125,6 +125,30 @@ public final class Dashboard {
     public func toggleQuery() { settings.showsQuery.toggle() }
     public func setGrouping(_ enabled: Bool) { settings.groupByRepository = enabled }
 
+    @discardableResult public func saveRule(_ draft: LabelRule) -> LabelRule? {
+        guard settings.ruleError(draft) == nil else { return nil }
+        let rule = draft.trimmed
+        if let index = settings.labelRules.firstIndex(where: { $0.id == rule.id }) {
+            settings.labelRules[index] = rule
+        } else {
+            settings.labelRules.append(rule)
+        }
+        return rule
+    }
+
+    public func deleteRule(_ id: UUID) {
+        settings.labelRules.removeAll { $0.id == id }
+    }
+
+    @discardableResult public func moveRule(_ id: UUID, to index: Int) -> Bool {
+        var rules = settings.labelRules
+        guard rules.indices.contains(index), let source = rules.firstIndex(where: { $0.id == id }) else { return false }
+        let rule = rules.remove(at: source)
+        rules.insert(rule, at: index)
+        settings.labelRules = rules
+        return true
+    }
+
     private static func anchorKey(_ id: UUID, grouped: Bool) -> String {
         (grouped ? "anchor.byRepository." : "anchor.") + id.uuidString
     }

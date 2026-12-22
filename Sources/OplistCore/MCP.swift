@@ -8,15 +8,25 @@ public enum MCP {
     private struct Tool {
         let name, description: String
         let parameters: [String]
+        var optional: [String] = []
         var readOnly = false
         var destructive = false
 
+        func accepts(_ args: JSONObject) -> Bool {
+            let keys = Set(args.keys)
+            return keys.isSuperset(of: parameters) && keys.isSubset(of: parameters + optional)
+        }
+
         var schema: JSONObject {
             var fields: JSONObject = [:]
-            for parameter in parameters {
+            for parameter in parameters + optional {
                 if parameter == "seconds" {
                     fields[parameter] = ["type": "integer", "enum": RefreshInterval.allCases.map(\.rawValue)] as JSONObject
-                } else if parameter == "enabled" {
+                } else if parameter == "position" {
+                    fields[parameter] = ["type": "integer", "minimum": 1] as JSONObject
+                } else if parameter == "color" {
+                    fields[parameter] = ["type": "string", "enum": LabelRule.Color.allCases.map(\.rawValue)] as JSONObject
+                } else if parameter == "enabled" || parameter == "highlight" {
                     fields[parameter] = ["type": "boolean"]
                 } else {
                     fields[parameter] = ["type": "string", "minLength": 1] as JSONObject
@@ -36,6 +46,14 @@ public enum MCP {
         Tool(name: "edit_preset", description: "Replace a local preset's name and query, then select it.", parameters: ["id", "name", "query"]),
         Tool(name: "select_preset", description: "Switch the displayed preset by ID.", parameters: ["id"]),
         Tool(name: "delete_preset", description: "Delete a local preset by ID. Does not modify GitHub.", parameters: ["id"], destructive: true),
+        Tool(name: "list_label_rules", description: "List local label decorations in priority order. The first enabled exact label match wins, ignoring case.",
+             parameters: [], readOnly: true),
+        Tool(name: "add_label_rule", description: "Append a display rule for a label across all presets. The badge text can be up to 40 characters. Color defaults to blue. Row highlight and enabled default to true.",
+             parameters: ["label", "text"], optional: ["color", "highlight", "enabled"]),
+        Tool(name: "edit_label_rule", description: "Update the supplied fields of a local label rule by ID. Set highlight to false for a badge only.",
+             parameters: ["id"], optional: ["label", "text", "color", "highlight", "enabled"]),
+        Tool(name: "move_label_rule", description: "Move a local rule to a position starting at 1 for highest priority.", parameters: ["id", "position"]),
+        Tool(name: "delete_label_rule", description: "Remove a local display rule. Leaves GitHub labels intact.", parameters: ["id"], destructive: true),
         Tool(name: "get_settings", description: "Read Oplist settings, active preset and local refresh status, without PR details.", parameters: [], readOnly: true),
         Tool(name: "set_refresh_interval", description: "Set the polling interval in seconds. Zero disables polling.", parameters: ["seconds"]),
         Tool(name: "set_shortcut", description: "Set the global shortcut, for example Ctrl+Option+P, or off.", parameters: ["shortcut"]),
@@ -72,7 +90,7 @@ public enum MCP {
             let version = params["protocolVersion"] as? String ?? ""
             result = ["protocolVersion": supported.contains(version) ? version : supported[0],
                       "capabilities": ["tools": ["listChanged": false]],
-                      "serverInfo": ["name": "oplist", "version": "0.3.0"]]
+                      "serverInfo": ["name": "oplist", "version": "0.4.0"]]
         case "ping": result = [:]
         case "tools/list": result = ["tools": tools.map(\.schema)]
         case "tools/call":
@@ -93,7 +111,7 @@ public enum MCP {
         changeShortcut: (Shortcut) -> String?, busy: Bool = false
     ) -> JSONObject {
         guard let name = call["name"] as? String, let tool = tools.first(where: { $0.name == name }),
-              let args = call["arguments"] as? JSONObject, Set(tool.parameters) == Set(args.keys) else {
+              let args = call["arguments"] as? JSONObject, tool.accepts(args) else {
             return failure("Invalid tool or arguments")
         }
         if busy && !tool.readOnly { return failure("Finish the open sheet in Oplist first.") }
@@ -104,9 +122,58 @@ public enum MCP {
         func row(_ preset: Preset) -> JSONObject {
             ["id": preset.id.uuidString, "name": preset.name, "query": preset.query, "selected": preset.id == dashboard.selected?.id]
         }
+        func ruleRow(_ rule: LabelRule) -> JSONObject {
+            ["id": rule.id.uuidString, "label": rule.label, "text": rule.text, "color": rule.color.rawValue,
+             "highlight": rule.highlight, "enabled": rule.enabled]
+        }
+        func boolean(_ value: Any?) -> Bool? {
+            guard let n = value as? NSNumber, CFGetTypeID(n) == CFBooleanGetTypeID() else { return nil }
+            return n.boolValue
+        }
         let target = dashboard.settings.presets.first { $0.id.uuidString.lowercased() == (args["id"] as? String)?.lowercased() }
+        let ruleID = (args["id"] as? String).flatMap(UUID.init(uuidString:))
+        let currentRule = dashboard.settings.labelRules.first { $0.id == ruleID }
         switch name {
         case "list_presets": return success(["presets": dashboard.settings.presets.map(row)])
+        case "list_label_rules": return success(["rules": dashboard.settings.labelRules.map(ruleRow)])
+        case "add_label_rule", "edit_label_rule":
+            if name == "edit_label_rule" {
+                guard currentRule != nil else { return failure("Rule not found") }
+                guard args.count > 1 else { return failure("Specify at least one change") }
+            }
+            var rule = currentRule ?? LabelRule()
+            if let label = args["label"] {
+                guard let label = label as? String else { return failure("Invalid label name") }
+                rule.label = label
+            }
+            if let text = args["text"] {
+                guard let text = text as? String else { return failure("Invalid badge text") }
+                rule.text = text
+            }
+            if let color = args["color"] {
+                guard let raw = color as? String, let value = LabelRule.Color(rawValue: raw) else { return failure("Invalid color") }
+                rule.color = value
+            }
+            if let enabled = args["enabled"] {
+                guard let value = boolean(enabled) else { return failure("Expected a boolean for enabled") }
+                rule.enabled = value
+            }
+            if let highlight = args["highlight"] {
+                guard let value = boolean(highlight) else { return failure("Expected a boolean for highlight") }
+                rule.highlight = value
+            }
+            if let error = dashboard.settings.ruleError(rule) { return failure(error) }
+            guard let saved = dashboard.saveRule(rule) else { return failure("Could not save label rule") }
+            return success(ruleRow(saved))
+        case "move_label_rule", "delete_label_rule":
+            guard let rule = currentRule else { return failure("Rule not found") }
+            if name == "delete_label_rule" {
+                dashboard.deleteRule(rule.id)
+            } else {
+                guard boolean(args["position"]) == nil, let position = args["position"] as? Int,
+                      position > 0, dashboard.moveRule(rule.id, to: position - 1) else { return failure("Invalid rule position") }
+            }
+            return success(["id": rule.id.uuidString])
         case "get_settings":
             let status = dashboard.loading ? "refreshing" : dashboard.error != nil ? "failed" :
                 dashboard.result == nil ? "idle" : "success"
@@ -115,6 +182,7 @@ public enum MCP {
                             "seconds": dashboard.settings.interval.rawValue, "shortcut": shortcut.rawValue,
                             "pinned": dashboard.settings.pinned, "show_query": dashboard.settings.showsQuery,
                             "group_by_repository": dashboard.settings.groupByRepository,
+                            "label_rule_count": dashboard.settings.labelRules.count,
                             "window_visible": windowVisible,
                             "refresh_status": status,
                             "last_success_at": dashboard.result?.timestamp.ISO8601Format() as Any? ?? NSNull(),
@@ -141,15 +209,13 @@ public enum MCP {
             if let error = changeShortcut(key) { return failure(error) }
             return success(["shortcut": key.rawValue])
         case "set_window_pinned", "set_query_visible", "set_group_by_repository":
-            guard let enabled = args["enabled"] as? NSNumber, CFGetTypeID(enabled) == CFBooleanGetTypeID() else {
-                return failure("Expected a boolean")
-            }
+            guard let enabled = boolean(args["enabled"]) else { return failure("Expected a boolean") }
             if name == "set_group_by_repository" {
-                dashboard.setGrouping(enabled.boolValue)
+                dashboard.setGrouping(enabled)
             } else if name == "set_window_pinned" {
-                if dashboard.settings.pinned != enabled.boolValue { dashboard.togglePin() }
-            } else if dashboard.settings.showsQuery != enabled.boolValue { dashboard.toggleQuery() }
-            return success(["enabled": enabled.boolValue])
+                if dashboard.settings.pinned != enabled { dashboard.togglePin() }
+            } else if dashboard.settings.showsQuery != enabled { dashboard.toggleQuery() }
+            return success(["enabled": enabled])
         case "refresh":
             guard dashboard.selected != nil else { return failure("No active preset") }
             dashboard.refresh()

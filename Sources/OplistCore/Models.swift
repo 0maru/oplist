@@ -39,6 +39,7 @@ public struct Preferences: Codable, Equatable, Sendable {
     public internal(set) var pinned = false
     public internal(set) var showsQuery = false
     public internal(set) var groupByRepository = false
+    public internal(set) var labelRules: [LabelRule] = []
     public var selected: Preset? { presets.first { $0.id == selectedID } }
 
     public init(presets: [Preset] = Preset.defaults()) {
@@ -55,6 +56,7 @@ public struct Preferences: Codable, Equatable, Sendable {
         showsQuery = try data.decodeIfPresent(Bool.self, forKey: .showsQuery) ?? false
         // Preserve presets and the selected search when opening pre-grouping settings.
         groupByRepository = try data.decodeIfPresent(Bool.self, forKey: .groupByRepository) ?? false
+        labelRules = try data.decodeIfPresent([LabelRule].self, forKey: .labelRules) ?? []
     }
 }
 

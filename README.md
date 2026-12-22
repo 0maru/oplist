@@ -33,6 +33,14 @@ Click **リポジトリ別** or press ⌘G to group PRs by repository. Each head
 
 Only the selected preset refreshes automatically. Use the bottom menu to turn polling off or set it to 1, 3, 5, or 15 minutes. The default is one minute after each request finishes. A failed refresh leaves the last successful results visible with an error message. The pin keeps the window above other windows.
 
+## Label display rules
+
+Choose **… → ラベルの表示ルール…** or open settings with ⌘, and click **表示ルールを編集…**. Click **ルールを追加**, type a label name or pick one from the current results, then choose the badge text and color. The preview shows the badge and the optional row highlight. For example, a rule for `needs-triage` can show an orange **Triage** badge.
+
+Rules start empty and apply across all presets on this Mac. Matching uses the whole label name, ignoring case and surrounding whitespace. Each label can have one rule. When a PR matches several rules, the first enabled match wins. Use the arrows to set priority, the switch to pause a rule, and the pencil or trash button to edit or delete it.
+
+Rules only affect the display. They never change approvals, CI, labels, or merge permissions. Check the PR on GitHub before merging.
+
 ## Keyboard controls
 
 | Action | Shortcut |
@@ -81,13 +89,18 @@ The client launches a [stdio MCP server](https://modelcontextprotocol.io/specifi
 | `set_shortcut` | Set `shortcut` to a combination such as `Ctrl+Option+P` or to `off`. |
 | `set_window_pinned`, `set_query_visible` | Set `enabled` to true or false. |
 | `set_group_by_repository` | Set `enabled` to true for repository sections or false for a flat list. |
+| `list_label_rules` | Return rule IDs and settings in priority order. |
+| `add_label_rule` | Append a rule with `label` and `text` (up to 40 characters). Optional fields are `color` (blue, green, orange, red, purple, or teal), `highlight`, and `enabled`. Defaults are blue, true, and true. |
+| `edit_label_rule` | Send `id` and the fields to change. Set `highlight` to false for a badge only. |
+| `move_label_rule` | Move a rule by `id` to a one-based `position`. Position 1 has the highest priority. |
+| `delete_label_rule` | Remove one local display rule by `id`. |
 | `refresh` | Request an immediate refresh. Check `get_settings` for completion. |
 
 ## Data and privacy
 
-GitHub CLI handles authentication. Oplist does not store tokens or write to GitHub. Search results stay in memory. Presets, per-preset scroll anchors, window position, and preferences are saved locally in macOS user defaults.
+GitHub CLI handles authentication. Oplist does not store tokens or write to GitHub. Search results stay in memory. Presets, label rules, per-preset scroll anchors, window position, and preferences are saved locally in macOS user defaults.
 
-Clients connected to MCP can read saved queries and change local settings. Queries may include private repository or organization names. Keep local configuration out of source control. MCP does not return PR content, diffs, or credentials.
+Clients connected to MCP can read saved queries and label rules and change local settings. These settings may include private names. Keep local configuration out of source control. MCP does not return PR content, diffs, or credentials.
 
 ## Development
 

@@ -57,6 +57,7 @@ struct PresetEditor: View {
 struct SettingsView: View {
     let desk: Desk
     @State private var copied = false
+    @State private var showingRules = false
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -97,6 +98,17 @@ struct SettingsView: View {
                                                           set: desk.dashboard.setGrouping))
                 }
                 GridRow {
+                    Text("ラベル")
+                    HStack {
+                        Button("表示ルールを編集…") {
+                            desk.hotkey.stopRecording()
+                            showingRules = true
+                        }
+                        Text("\(desk.dashboard.settings.labelRules.filter(\.enabled).count) 件有効")
+                            .foregroundStyle(.secondary).font(.caption)
+                    }
+                }
+                GridRow {
                     Text("ウインドウ")
                     Toggle("最前面に固定", isOn: Binding(get: { desk.dashboard.settings.pinned },
                                                    set: { _ in desk.dashboard.togglePin() }))
@@ -130,6 +142,7 @@ struct SettingsView: View {
             }
         }
         .padding(24).frame(width: 430)
+        .sheet(isPresented: $showingRules) { LabelRulesView(model: desk.dashboard) }
         .onDisappear { desk.hotkey.stopRecording() }
         .onExitCommand { dismiss() }
     }

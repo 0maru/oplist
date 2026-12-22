@@ -83,7 +83,8 @@ struct PRList: View {
 
     private func rows(_ items: [PullRequest]) -> some View {
         ForEach(items) { pr in
-            PRRow(pr: pr, compact: compact, byUpdate: byUpdate, grouped: grouped, selected: desk.selectedRow == pr.id) {
+            PRRow(pr: pr, compact: compact, byUpdate: byUpdate, grouped: grouped, selected: desk.selectedRow == pr.id,
+                  rule: desk.dashboard.settings.firstRule(for: pr.labels), separateBadge: (contentWidth ?? 0) >= 760) {
                 desk.open(pr)
             }.id(pr.id)
         }
@@ -122,6 +123,8 @@ private struct PRRow: View {
     let byUpdate: Bool
     let grouped: Bool
     let selected: Bool
+    let rule: LabelRule?
+    let separateBadge: Bool
     let open: () -> Void
     @State private var hovering = false
 
@@ -140,6 +143,10 @@ private struct PRRow: View {
         } else {
             HStack(spacing: 0) {
                 description
+                if separateBadge, let rule {
+                    RuleBadge(rule: rule).frame(maxWidth: 156, alignment: .trailing)
+                        .padding(.leading, 6).layoutPriority(1)
+                }
                 approvals.frame(width: 78)
                 checks.frame(width: 76)
                 date.frame(width: 76, alignment: .trailing)
@@ -150,6 +157,7 @@ private struct PRRow: View {
 
     private var tooltip: String {
         var lines = [pr.title, "\(pr.repository)  #\(pr.number)"]
+        if let rule { lines.append("表示ルール　\(rule.label) → \(rule.text)") }
         if !pr.labels.isEmpty { lines.append("ラベル　" + pr.labels.map(\.name).joined(separator: "、")) }
         lines.append("作成 \(pr.createdAt.formatted())　更新 \(pr.updatedAt.formatted())")
         return lines.joined(separator: "\n")
@@ -162,6 +170,7 @@ private struct PRRow: View {
             .padding(.vertical, compact ? 11 : 10)
             .frame(maxWidth: .infinity, minHeight: grouped ? 44 : 61, alignment: .leading)
             .background {
+                RuleHighlight(rule: rule).padding(.horizontal, 6).padding(.vertical, 2)
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(hovering ? 0.055 : 0))
                     .padding(.horizontal, 6).padding(.vertical, 2)
@@ -194,6 +203,7 @@ private struct PRRow: View {
                     .lineLimit(2).multilineTextAlignment(.leading)
                 if !grouped || pr.isDraft || pr.state != "OPEN" || pr.changesRequested || !pr.labels.isEmpty {
                     MetadataFlow {
+                        if !separateBadge, let rule { RuleBadge(rule: rule) }
                         if !grouped {
                             HStack(spacing: 6) {
                                 Text(pr.repository.split(separator: "/").last.map(String.init) ?? pr.repository)

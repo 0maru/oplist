@@ -108,6 +108,7 @@ func groupingMigration() async throws {
         let preset = Preset(name: "Custom", query: "is:pr repo:demo/one")
         var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(Preferences(presets: [preset]))) as? JSONObject)
         old.removeValue(forKey: "groupByRepository")
+        old.removeValue(forKey: "labelRules")
         old["interval"] = 300
         old["pinned"] = true
         store.set(try JSONSerialization.data(withJSONObject: old), forKey: "dashboard.settings.v1")
@@ -116,6 +117,7 @@ func groupingMigration() async throws {
         #expect(model.settings.interval == .fiveMinutes)
         #expect(model.settings.pinned)
         #expect(!model.settings.groupByRepository)
+        #expect(model.settings.labelRules.isEmpty)
         model.remember("flat-row", for: preset)
         model.setGrouping(true)
         #expect(model.anchor(for: preset.id) == nil)
@@ -129,6 +131,57 @@ func groupingMigration() async throws {
         #expect(restored.anchor(for: preset.id) == nil)
         restored.setGrouping(true)
         #expect(restored.anchor(for: preset.id) == nil)
+    }
+}
+
+@MainActor @Test("Decorate exact label matches in rule order, independently of label order and case")
+func labelRules() async throws {
+    try await withStorage { store in
+        let model = Dashboard(defaults: store)
+        let previous = model.settings
+        let a = PRLabel(id: "a", name: "Area: UI", color: "00ff00")
+        let b = PRLabel(id: "b", name: "bug", color: "ff0000")
+        #expect(model.settings.firstRule(for: [a, b]) == nil)
+        let bug = try #require(model.saveRule(LabelRule(label: " BUG ", text: " Fix ", color: .red)))
+        let ui = try #require(model.saveRule(LabelRule(label: "area: ui", text: "Design", highlight: false)))
+        #expect(bug.label == "BUG")
+        #expect(bug.text == "Fix")
+        #expect(model.settings.firstRule(for: [a, b]) == bug)
+        #expect(model.settings.firstRule(for: [b, a]) == bug)
+        #expect(model.settings.firstRule(for: [a]) == ui)
+        #expect(model.settings.firstRule(for: []) == nil)
+        #expect(model.settings.firstRule(for: [PRLabel(id: "c", name: "debug", color: "ffffff")]) == nil)
+        #expect(!model.moveRule(ui.id, to: 2))
+        #expect(model.moveRule(ui.id, to: 0))
+        let restored = Dashboard(defaults: store)
+        #expect(restored.settings.firstRule(for: [b, a]) == ui)
+        var changed = ui
+        changed.enabled = false
+        #expect(restored.saveRule(changed) == changed)
+        #expect(restored.settings.firstRule(for: [a, b]) == bug)
+        #expect(restored.settings.firstRule(for: [a]) == nil)
+        restored.deleteRule(ui.id)
+        restored.deleteRule(bug.id)
+        #expect(Dashboard(defaults: store).settings == previous)
+    }
+}
+
+@MainActor @Test("Reject blank, duplicate and multiline label rules without changing existing settings")
+func invalidRules() async throws {
+    try await withStorage { store in
+        let model = Dashboard(defaults: store)
+        let rule = LabelRule(label: "docs", text: "Documentation")
+        model.saveRule(rule)
+        for draft in [
+            LabelRule(label: " DOCS ", text: "Duplicate"),
+            LabelRule(label: " ", text: "Missing"),
+            LabelRule(label: "ui", text: "   "),
+            LabelRule(label: "a\nb", text: "Two"),
+            LabelRule(label: "ui", text: String(repeating: "x", count: 41))
+        ] {
+            #expect(model.saveRule(draft) == nil)
+        }
+        #expect(model.settings.labelRules == [rule])
     }
 }
 
