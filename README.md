@@ -31,7 +31,9 @@ Click **リポジトリ別** or press ⌘G to group PRs by repository. Each head
 - **CI** shows GitHub's combined status for the latest commit. Hover over the status to see individual checks, or click to keep the details open until you click outside. GitHub's `status:failure` search may match a different set of PRs.
 - **Date** shows creation time by default and update time for `sort:updated-desc` or `sort:updated-asc`. Hover over a row to see both timestamps.
 
-Approval and CI details load with the list. Hovering and clicking either indicator make no API requests. Press ⌘R for a fresh snapshot or Esc to close the panel.
+The **レビュー依頼中** section in the Approve panel lists outstanding GitHub review requests, even when the approval count is zero. Team requests appear once under the team's name. If someone with an existing approval has been asked to review again, their pending entry is marked **再依頼**. Pending requests never increase the approval count. Oplist loads up to 100 requests per PR and shows how many more are available on GitHub.
+
+Approval, review request, and CI details load with the list. Hovering and clicking either indicator make no API requests. Press ⌘R for a fresh snapshot or Esc to close the panel.
 
 Only the selected preset refreshes automatically. Use the bottom menu to turn polling off or set it to 1, 3, 5, or 15 minutes. The default is one minute after each request finishes. A failed refresh leaves the last successful results visible with an error message. The pin keeps the window above other windows.
 

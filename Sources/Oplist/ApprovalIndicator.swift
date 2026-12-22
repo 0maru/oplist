@@ -6,6 +6,12 @@ struct ApprovalIndicator: View {
     let fetchedAt: Date?
     let compact: Bool
 
+    private var accessibilityText: String {
+        let count = "承認 \(pr.approvals) 人"
+        guard let requests = pr.reviewRequests, requests.totalCount > 0 else { return count }
+        return "\(count)、レビュー依頼中 \(requests.totalCount) 件"
+    }
+
     var body: some View {
         IndicatorButton {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
@@ -16,15 +22,16 @@ struct ApprovalIndicator: View {
             }
             .foregroundStyle(pr.approvals == 0 ? Color.secondary : .primary)
         } details: {
-            ApprovalDetails(approvers: pr.approvers, prURL: pr.url, fetchedAt: fetchedAt)
+            ApprovalDetails(approvers: pr.approvers, requests: pr.reviewRequests, prURL: pr.url, fetchedAt: fetchedAt)
         }
-        .accessibilityLabel("承認 \(pr.approvals) 人")
-        .accessibilityHint("承認者を表示")
+        .accessibilityLabel(accessibilityText)
+        .accessibilityHint("承認者とレビュー依頼先を表示")
     }
 }
 
 struct ApprovalDetails: View {
     let approvers: [Approval]
+    let requests: ReviewRequests?
     let prURL: URL
     let fetchedAt: Date?
 
@@ -34,18 +41,64 @@ struct ApprovalDetails: View {
             Text("承認者").fontWeight(.semibold)
             Text("\(approvers.count)人").font(.caption).foregroundStyle(.secondary).monospacedDigit()
         } content: {
-            if approvers.isEmpty {
-                Text("まだ承認されていません").foregroundStyle(.secondary).padding(.vertical, 18)
-            } else {
-                VStack(spacing: 0) {
-                    ForEach(approvers.indices, id: \.self) { index in
-                        if index > 0 { Divider().padding(.leading, 38) }
-                        ApprovalRow(approval: approvers[index])
-                    }
+            VStack(spacing: 0) {
+                ForEach(approvers.indices, id: \.self) { index in
+                    if index > 0 { Divider().padding(.leading, 38) }
+                    ApprovalRow(approval: approvers[index])
+                }
+                if let requests, requests.totalCount > 0 {
+                    if !approvers.isEmpty { Divider() }
+                    PendingReviews(requests: requests)
+                } else if requests == nil {
+                    Text("レビュー依頼の状況はGitHubで確認してください")
+                        .font(.caption).foregroundStyle(.secondary).padding(.vertical, 12)
+                } else if approvers.isEmpty {
+                    Text("まだ承認されていません").foregroundStyle(.secondary).padding(.vertical, 18)
                 }
             }
         }
         .frame(width: 340)
+    }
+}
+
+private struct PendingReviews: View {
+    let requests: ReviewRequests
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "paperplane.fill").foregroundStyle(.secondary)
+            Text("レビュー依頼中").fontWeight(.semibold)
+            Text("\(requests.totalCount)件").font(.caption).foregroundStyle(.secondary).monospacedDigit()
+            Spacer()
+        }
+        .padding(.horizontal, 16).padding(.vertical, 9)
+        .background(Color.primary.opacity(0.04))
+        .accessibilityAddTraits(.isHeader)
+        ForEach(requests.reviewers.indices, id: \.self) { index in
+            if index > 0 { Divider().padding(.leading, 38) }
+            let reviewer = requests.reviewers[index]
+            HStack(spacing: 8) {
+                Image(systemName: "clock").foregroundStyle(.orange)
+                Text(verbatim: reviewer.name.map { "@" + $0 } ?? "依頼先不明")
+                    .fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                if reviewer.kind == .team { badge("チーム") }
+                if reviewer.kind == .bot { badge("Bot") }
+                if reviewer.previouslyApproved { badge("再依頼") }
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .accessibilityElement(children: .combine)
+        }
+        if requests.totalCount > requests.reviewers.count {
+            Text("残り\(requests.totalCount - requests.reviewers.count)件はGitHubで確認できます")
+                .font(.caption).foregroundStyle(.secondary).padding(.vertical, 10)
+        }
+    }
+
+    private func badge(_ title: String) -> some View {
+        Text(title).font(.caption).foregroundStyle(.secondary)
+            .padding(.horizontal, 6).padding(.vertical, 2).background(.quaternary, in: Capsule())
+            .fixedSize()
     }
 }
 

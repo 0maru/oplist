@@ -54,6 +54,17 @@ public struct GitHub: PRSearching {
                   nodes { state author { login } submittedAt url }
                   pageInfo { hasNextPage endCursor }
                 }
+                reviewRequests(first: 100) {
+                  totalCount
+                  nodes {
+                    requestedReviewer {
+                      __typename
+                      ... on Actor { login }
+                      ... on Team { combinedSlug }
+                      ... on EnterpriseTeam { slug }
+                    }
+                  }
+                }
                 statusCheckRollup {
                   state
                   contexts(first: 100) {
@@ -169,6 +180,7 @@ public struct GitHub: PRSearching {
         return PullRequest(
             id: node.id, title: node.title, repository: node.repository.nameWithOwner,
             number: node.number, url: node.url, labels: try await labels(for: node), approvers: approvers,
+            reviewRequests: node.reviewRequests?.pending(approvers: approvers),
             ci: node.statusCheckRollup ?? CIReport(status: .none),
             createdAt: node.createdAt, updatedAt: node.updatedAt,
             isDraft: node.isDraft, state: node.state, changesRequested: node.reviewDecision == "CHANGES_REQUESTED"
@@ -246,6 +258,38 @@ private struct Reviews: Decodable {
     }
 }
 
+private struct Requests: Decodable {
+    struct Request: Decodable {
+        struct Target: Decodable {
+            let __typename: String
+            let login, combinedSlug, slug: String?
+        }
+        let requestedReviewer: Target?
+    }
+    let nodes: [Request?]?
+    let totalCount: Int
+
+    func pending(approvers: [Approval]) -> ReviewRequests {
+        // A new request can coexist with a previous approval from the same account.
+        let approved = Set(approvers.compactMap { $0.login?.lowercased() })
+        let reviewers = (nodes ?? []).map { request -> ReviewRequests.Reviewer in
+            let target = request?.requestedReviewer
+            let kind: ReviewRequests.Reviewer.Kind
+            switch target?.__typename {
+            case "Team", "EnterpriseTeam": kind = .team
+            case "User", "Mannequin": kind = .user
+            case "Bot": kind = .bot
+            default: kind = .unknown
+            }
+            let name = (target?.login ?? target?.combinedSlug ?? target?.slug)?
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let repeated = target?.login.map { approved.contains($0.lowercased()) } ?? false
+            return .init(name: name == "" ? nil : name, kind: kind, previouslyApproved: repeated)
+        }
+        return ReviewRequests(reviewers: reviewers, totalCount: max(totalCount, reviewers.count))
+    }
+}
+
 private struct Labels: Decodable {
     let nodes: [PRLabel?]
     let pageInfo: PageInfo
@@ -262,5 +306,6 @@ private struct PRNode: Decodable {
     let reviewDecision: String?
     let labels: Labels?
     let latestOpinionatedReviews: Reviews
+    let reviewRequests: Requests?
     let statusCheckRollup: CIReport?
 }

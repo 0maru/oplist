@@ -77,6 +77,18 @@ public struct Approval: Equatable, Sendable {
     public let url: URL?
 }
 
+public struct ReviewRequests: Equatable, Sendable {
+    public struct Reviewer: Equatable, Sendable {
+        public enum Kind: Sendable { case user, team, bot, unknown }
+        public let name: String?
+        public let kind: Kind
+        public let previouslyApproved: Bool
+    }
+
+    public let reviewers: [Reviewer]
+    public let totalCount: Int
+}
+
 public struct PullRequest: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
@@ -86,6 +98,7 @@ public struct PullRequest: Identifiable, Equatable, Sendable {
     public let labels: [PRLabel]
     public let approvers: [Approval]
     public var approvals: Int { approvers.count }
+    public let reviewRequests: ReviewRequests?
     public let ci: CIReport
     public var checks: CIStatus { ci.status }
     public var checksURL: URL { url.appendingPathComponent("checks") }

@@ -11,9 +11,12 @@ struct IndicatorButton<Label: View, Details: View>: View {
             popup.pin()
         } label: {
             label()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 6).frame(height: 20)
                 .background(Color.primary.opacity(popup.overIndicator || popup.isPresented ? 0.08 : 0),
-                            in: RoundedRectangle(cornerRadius: 6))
+                            in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                // Keep the full column interactive without painting its empty space.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false)

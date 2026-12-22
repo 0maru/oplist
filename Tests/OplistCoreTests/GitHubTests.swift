@@ -13,12 +13,14 @@ func literalData() {
 private func fixture(_ id: String, moreReviews: Bool = false, checks: String = "SUCCESS",
                      labels: String = #"{"nodes":[],"pageInfo":{"hasNextPage":false}}"#,
                      contexts: String = "null",
+                     requests: String = #"{"totalCount":0,"nodes":[]}"#,
                      reviews: String = #"[{"state":"APPROVED","author":{"login":"first-reviewer"}},{"state":"DISMISSED"},{"state":"CHANGES_REQUESTED"}]"#) -> String {
     """
     {"__typename":"PullRequest","id":"\(id)","number":7,"title":"PR \(id)","state":"OPEN",
      "url":"https://github.com/demo/\(id)/pull/7","repository":{"nameWithOwner":"demo/\(id)"},
      "createdAt":"2026-12-22T07:00:00Z","updatedAt":"2026-12-22T07:30:00Z","isDraft":false,
      "labels":\(labels),
+     "reviewRequests":\(requests),
      "latestOpinionatedReviews":{"pageInfo":{"hasNextPage":\(moreReviews),"endCursor":"r"},
        "nodes":\(reviews)},
      "statusCheckRollup":{"state":"\(checks)","contexts":\(contexts)}}
@@ -48,13 +50,15 @@ func pagination() async throws {
         if args["cursor"] == "second" {
             return page([fixture("z"), fixture("a", checks: "FAILURE")], more: false)
         }
-        return page([fixture("z", moreReviews: true), #"{"__typename":"Issue"}"#, "null"], more: true)
+        let requests = #"{"totalCount":1,"nodes":[{"requestedReviewer":{"__typename":"User","login":"Second-Reviewer"}}]}"#
+        return page([fixture("z", moreReviews: true, requests: requests), #"{"__typename":"Issue"}"#, "null"], more: true)
     }
     let result = try await service.search(Preset.baseQuery)
     #expect(result.items.map(\.id) == ["z", "a"])
     #expect(result.items.map(\.approvals) == [2, 1])
     #expect(result.items.first?.approvers.map(\.login) == ["first-reviewer", "second-reviewer"])
     #expect(result.items.first?.approvers.last?.url?.fragment == "pullrequestreview-42")
+    #expect(result.items.first?.reviewRequests?.reviewers.first?.previouslyApproved == true)
     #expect(result.items.map(\.checks) == [.success, .failed])
     #expect(!result.limited)
 }
@@ -95,6 +99,56 @@ func unavailableApprovers() async throws {
     #expect(pr.approvals == 3)
     #expect(pr.approvers.map(\.login) == [nil, nil, "build-bot"])
     #expect(pr.approvers.allSatisfy { $0.url == nil })
+}
+
+@Test("Only outstanding requests appear alongside approvals, including teams and repeat requests")
+func pendingReviewers() async throws {
+    let requests = """
+    {"totalCount":5,"nodes":[
+      {"requestedReviewer":{"__typename":"User","login":"new-reviewer"}},
+      {"requestedReviewer":{"__typename":"Team","combinedSlug":"demo/design"}},
+      {"requestedReviewer":{"__typename":"Bot","login":"build-bot"}},
+      {"requestedReviewer":{"__typename":"EnterpriseTeam","slug":"mobile"}},
+      {"requestedReviewer":{"__typename":"User","login":"First-Reviewer"}}
+    ]}
+    """
+    let service = GitHub { document, args in
+        #expect(document.contains("reviewRequests(first: 100)"))
+        #expect(document.contains("requestedReviewer"))
+        #expect(args == ["q": Preset.baseQuery])
+        return page([fixture("web", requests: requests), fixture("no-requests")], more: false)
+    }
+    let result = try await service.search(Preset.baseQuery)
+    #expect(result.items.map(\.approvals) == [1, 1])
+    let pending = try #require(result.items.first?.reviewRequests)
+    #expect(pending.totalCount == 5)
+    #expect(pending.reviewers.map(\.kind) == [.user, .team, .bot, .team, .user])
+    #expect(pending.reviewers.map(\.name) == ["new-reviewer", "demo/design", "build-bot", "mobile", "First-Reviewer"])
+    #expect(pending.reviewers.map(\.previouslyApproved) == [false, false, false, false, true])
+    #expect(result.items.last?.reviewRequests?.totalCount == 0)
+}
+
+@Test("Keep requests visible at zero approvals and distinguish unavailable or partial reviewer data")
+func pendingWithoutApprovals() async throws {
+    let requests = """
+    {"totalCount":103,"nodes":[
+      {"requestedReviewer":{"__typename":"User","login":"reviewer"}},
+      {"requestedReviewer":null},null,{"requestedReviewer":{"__typename":"FutureType"}}
+    ]}
+    """
+    let service = GitHub { _, args in
+        #expect(args == ["q": Preset.baseQuery])
+        return page([fixture("web", requests: requests, reviews: "[]"), fixture("missing", requests: "null")], more: false)
+    }
+    let result = try await service.search(Preset.baseQuery)
+    let pr = try #require(result.items.first)
+    #expect(pr.approvals == 0)
+    let pending = try #require(pr.reviewRequests)
+    #expect(pending.totalCount == 103)
+    #expect(pending.reviewers.map(\.name) == ["reviewer", nil, nil, nil])
+    #expect(pending.reviewers.dropFirst().allSatisfy { $0.kind == .unknown })
+    #expect(result.items.last?.reviewRequests == nil)
+    #expect(result.items.last?.approvals == 1)
 }
 
 @Test("Load label names and colors with the PRs, including empty and unavailable labels")
@@ -255,7 +309,10 @@ func liveSearch() async throws {
         let labeled = results.items.filter { !$0.labels.isEmpty }
         let checks = results.items.flatMap(\.ci.checks)
         let approvers = results.items.flatMap(\.approvers)
-        print("Oplist live \(preset.name) \(results.items.count) results, \(labeled.count) with labels, \(checks.count) checks, \(approvers.count) approvals")
+        let requests = results.items.compactMap(\.reviewRequests)
+        let requested = requests.reduce(0) { $0 + $1.totalCount }
+        print("Oplist live \(preset.name) \(results.items.count) results, \(labeled.count) with labels, \(checks.count) checks, \(approvers.count) approvals, \(requested) requests")
+        #expect(requests.allSatisfy { $0.reviewers.count <= $0.totalCount && $0.reviewers.count <= 100 })
         #expect(approvers.allSatisfy { $0.login != "" && ($0.url == nil || $0.url?.host == "github.com") })
         #expect(checks.allSatisfy { !$0.name.isEmpty && ($0.url == nil || $0.url?.scheme == "https") })
         #expect(labeled.allSatisfy { pr in pr.labels.allSatisfy { !$0.name.isEmpty && $0.color.count == 6 } })
