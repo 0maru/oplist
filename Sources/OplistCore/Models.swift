@@ -63,12 +63,19 @@ public enum CIStatus: String, Sendable {
     case pending = "PENDING", expected = "EXPECTED", none = "NONE", unknown = "UNKNOWN"
 }
 
+public struct PRLabel: Decodable, Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let color: String
+}
+
 public struct PullRequest: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let repository: String
     public let number: Int
     public let url: URL
+    public let labels: [PRLabel]
     public let approvals: Int
     public let checks: CIStatus
     public let createdAt: Date

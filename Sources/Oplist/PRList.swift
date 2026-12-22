@@ -149,7 +149,10 @@ private struct PRRow: View {
     }
 
     private var tooltip: String {
-        "\(pr.title)\n\(pr.repository)  #\(pr.number)\n作成 \(pr.createdAt.formatted())　更新 \(pr.updatedAt.formatted())"
+        var lines = [pr.title, "\(pr.repository)  #\(pr.number)"]
+        if !pr.labels.isEmpty { lines.append("ラベル　" + pr.labels.map(\.name).joined(separator: "、")) }
+        lines.append("作成 \(pr.createdAt.formatted())　更新 \(pr.updatedAt.formatted())")
+        return lines.joined(separator: "\n")
     }
 
     var body: some View {
@@ -181,28 +184,33 @@ private struct PRRow: View {
         }
     }
 
-    @ViewBuilder private var description: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .firstTextBaseline, spacing: 9) {
-                if grouped { number }
+    private var description: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 9) {
+            if grouped { number }
+            VStack(alignment: .leading, spacing: 4) {
                 Text(pr.title)
                     .font(.system(size: compact ? 13 : 14, weight: .medium))
                     .foregroundStyle(selected || hovering ? Color.accentColor : .primary)
                     .lineLimit(2).multilineTextAlignment(.leading)
-            }
-            if !grouped || pr.isDraft || pr.state != "OPEN" || pr.changesRequested {
-                HStack(spacing: 6) {
-                    if !grouped {
-                        Text(pr.repository.split(separator: "/").last.map(String.init) ?? pr.repository)
-                            .lineLimit(1).truncationMode(.middle)
-                        number
+                if !grouped || pr.isDraft || pr.state != "OPEN" || pr.changesRequested || !pr.labels.isEmpty {
+                    MetadataFlow {
+                        if !grouped {
+                            HStack(spacing: 6) {
+                                Text(pr.repository.split(separator: "/").last.map(String.init) ?? pr.repository)
+                                    .lineLimit(1).truncationMode(.middle)
+                                number
+                            }
+                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                        }
+                        if pr.isDraft { badge("Draft", .secondary) }
+                        if pr.state == "MERGED" { badge("マージ済み", .purple) }
+                        else if pr.state == "CLOSED" { badge("Closed", .red) }
+                        else if pr.changesRequested { badge("変更依頼", .orange) }
+                        ForEach(pr.labels) { label in
+                            LabelPill(label: label)
+                        }
                     }
-                    if pr.isDraft { badge("Draft", .secondary) }
-                    if pr.state == "MERGED" { badge("マージ済み", .purple) }
-                    else if pr.state == "CLOSED" { badge("Closed", .red) }
-                    else if pr.changesRequested { badge("変更依頼", .orange) }
                 }
-                .font(.system(size: 12)).foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -254,6 +262,67 @@ private struct PRRow: View {
     private var arrow: some View {
         Image(systemName: "arrow.up.right").font(.system(size: 11, weight: .semibold))
             .foregroundStyle(selected || hovering ? Color.accentColor : .secondary.opacity(0.65))
+    }
+}
+
+private struct LabelPill: View {
+    let label: PRLabel
+
+    private var tint: Color {
+        guard label.color.count == 6, let rgb = UInt32(label.color, radix: 16) else { return .gray }
+        return Color(.sRGB, red: Double(rgb >> 16) / 255, green: Double((rgb >> 8) & 255) / 255,
+                     blue: Double(rgb & 255) / 255)
+    }
+
+    var body: some View {
+        let color = tint
+        HStack(spacing: 4) {
+            Circle().fill(color).frame(width: 6, height: 6)
+                .overlay { Circle().strokeBorder(.primary.opacity(0.15), lineWidth: 0.5) }
+            Text(verbatim: label.name)
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(.primary)
+                .lineLimit(1).truncationMode(.middle)
+        }
+        .padding(.horizontal, 7).padding(.vertical, 2)
+        .background(color.opacity(0.14), in: Capsule())
+        .overlay { Capsule().strokeBorder(color.opacity(0.4), lineWidth: 0.75) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("ラベル \(label.name)")
+    }
+}
+
+/// Wrap complete badges below the title within the space left by the status columns.
+private struct MetadataFlow: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let frames = frames(width: proposal.width ?? .infinity, subviews: subviews)
+        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        for (view, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
+                       proposal: ProposedViewSize(frame.size))
+        }
+    }
+
+    private func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
+        var result: [CGRect] = []
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0
+        for view in subviews {
+            var size = view.sizeThatFits(.unspecified)
+            if size.width > width {
+                size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
+            }
+            if x > 0 && x + size.width > width {
+                x = 0
+                y += lineHeight + 4
+                lineHeight = 0
+            }
+            result.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            x += size.width + 6
+            lineHeight = max(lineHeight, size.height)
+        }
+        return result
     }
 }
 

@@ -72,7 +72,7 @@ public enum MCP {
             let version = params["protocolVersion"] as? String ?? ""
             result = ["protocolVersion": supported.contains(version) ? version : supported[0],
                       "capabilities": ["tools": ["listChanged": false]],
-                      "serverInfo": ["name": "oplist", "version": "0.2.0"]]
+                      "serverInfo": ["name": "oplist", "version": "0.3.0"]]
         case "ping": result = [:]
         case "tools/list": result = ["tools": tools.map(\.schema)]
         case "tools/call":

@@ -26,6 +26,7 @@ Oplist sends the query to GitHub unchanged. It keeps the result order, skips iss
 
 Click **リポジトリ別** or press ⌘G to group PRs by repository. Each header shows the owner, repository name, and number of matching PRs. Repositories appear in the order of their first match. PRs within each repository keep their GitHub order. Filtering updates the counts and hides empty groups. Oplist remembers the layout and saves a separate scroll position for each layout in each preset.
 
+- **Labels** appear below the PR title in both layouts. Each badge uses the label color from GitHub. Badges wrap on narrow windows. Hover over the row to read the full names.
 - **Approve** counts reviewers whose latest decisive review is an approval. Check the PR on GitHub for branch rules and the final merge decision.
 - **CI** shows the latest commit's combined check status. GitHub's `status:failure` search may match a different set of PRs.
 - **Date** shows creation time by default and update time for `sort:updated-desc` or `sort:updated-asc`. Hover over a row to see both timestamps.

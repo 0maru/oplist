@@ -46,11 +46,28 @@ public struct GitHub: PRSearching {
               ... on PullRequest {
                 id number title url state isDraft createdAt updatedAt reviewDecision
                 repository { nameWithOwner }
+                labels(first: 100) {
+                  nodes { id name color }
+                  pageInfo { hasNextPage endCursor }
+                }
                 latestOpinionatedReviews(first: 100) {
                   nodes { state }
                   pageInfo { hasNextPage endCursor }
                 }
                 commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+              }
+            }
+          }
+        }
+        """
+
+    private static let moreLabels = """
+        query OplistLabels($id: ID!, $cursor: String!) {
+          node(id: $id) {
+            ... on PullRequest {
+              labels(first: 100, after: $cursor) {
+                nodes { id name color }
+                pageInfo { hasNextPage endCursor }
               }
             }
           }
@@ -95,6 +112,26 @@ public struct GitHub: PRSearching {
         throw GitHubFailure.invalidData
     }
 
+    private func labels(for node: PRNode) async throws -> [PRLabel] {
+        guard var page = node.labels else { return [] }
+        var labels = [PRLabel]()
+        var seen = Set<String>()
+        var cursors = Set<String>()
+        while true {
+            for case let label? in page.nodes where seen.insert(label.id).inserted {
+                labels.append(label)
+            }
+            guard page.pageInfo.hasNextPage else { return labels }
+            try Task.checkCancellation()
+            guard let cursor = page.pageInfo.endCursor, cursors.insert(cursor).inserted else {
+                throw GitHubFailure.invalidData
+            }
+            let data = try await request(Self.moreLabels, ["id": node.id, "cursor": cursor])
+            guard let next = try Self.decode(data).node?.labels else { throw GitHubFailure.invalidData }
+            page = next
+        }
+    }
+
     private func convert(_ node: PRNode) async throws -> PullRequest {
         guard node.url.scheme == "https", node.url.host == "github.com", node.url.user == nil,
               node.url.path == "/\(node.repository.nameWithOwner)/pull/\(node.number)" else {
@@ -119,7 +156,7 @@ public struct GitHub: PRSearching {
         let status = node.commits.nodes.last?.commit.statusCheckRollup?.state
         return PullRequest(
             id: node.id, title: node.title, repository: node.repository.nameWithOwner,
-            number: node.number, url: node.url, approvals: approved,
+            number: node.number, url: node.url, labels: try await labels(for: node), approvals: approved,
             checks: CIStatus(rawValue: status ?? "NONE") ?? .unknown,
             createdAt: node.createdAt, updatedAt: node.updatedAt,
             isDraft: node.isDraft, state: node.state, changesRequested: node.reviewDecision == "CHANGES_REQUESTED"
@@ -151,7 +188,10 @@ private struct Payload: Decodable {
         let pageInfo: PageInfo
         let issueCount: Int
     }
-    struct More: Decodable { let latestOpinionatedReviews: Reviews }
+    struct More: Decodable {
+        let latestOpinionatedReviews: Reviews?
+        let labels: Labels?
+    }
     let search: Search?
     let node: More?
 }
@@ -177,6 +217,11 @@ private struct Reviews: Decodable {
     var approved: Int { nodes.filter { $0.state == "APPROVED" }.count }
 }
 
+private struct Labels: Decodable {
+    let nodes: [PRLabel?]
+    let pageInfo: PageInfo
+}
+
 private struct PRNode: Decodable {
     struct Repo: Decodable { let nameWithOwner: String }
     struct Commits: Decodable {
@@ -196,6 +241,7 @@ private struct PRNode: Decodable {
     let createdAt, updatedAt: Date
     let isDraft: Bool
     let reviewDecision: String?
+    let labels: Labels?
     let latestOpinionatedReviews: Reviews
     let commits: Commits
 }
