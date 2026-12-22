@@ -1,0 +1,182 @@
+import Foundation
+import Testing
+@testable import OplistCore
+
+private actor Responses: PRSearching {
+    private var waiting: [CheckedContinuation<ResultPage, Error>] = []
+    private(set) var calls = [String]()
+
+    func search(_ query: String) async throws -> ResultPage {
+        calls.append(query)
+        return try await withCheckedThrowingContinuation { waiting.append($0) }
+    }
+
+    func complete(_ index: Int = 0, limited: Bool = false) {
+        waiting.remove(at: index).resume(returning: ResultPage(items: [], limited: limited))
+    }
+
+    func fail() {
+        waiting.removeFirst().resume(throwing: GitHubFailure.network)
+    }
+}
+
+private actor ClockStub {
+    private(set) var delays = [Duration]()
+    private var waits = [CheckedContinuation<Void, Never>]()
+    func wait(_ duration: Duration) async {
+        delays.append(duration)
+        await withCheckedContinuation { waits.append($0) }
+    }
+    func tick() { waits.removeFirst().resume() }
+}
+
+@MainActor
+private func eventually(_ predicate: @MainActor () async -> Bool) async throws {
+    for _ in 0..<300 {
+        if await predicate() { return }
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    throw TestFailure.timedOut
+}
+private enum TestFailure: Error { case timedOut }
+
+@MainActor
+private func withStorage(_ test: @MainActor (UserDefaults) async throws -> Void) async throws {
+    let name = "OplistTest-" + UUID().uuidString
+    let storage = try #require(UserDefaults(suiteName: name))
+    defer { storage.removePersistentDomain(forName: name) }
+    try await test(storage)
+}
+
+@MainActor @Test("Presets, selection, preferences, and independent scroll anchors survive restarts")
+func persistence() async throws {
+    try await withStorage { store in
+        let model = Dashboard(defaults: store)
+        let original = try #require(model.selected)
+        #expect(original.query == "is:pr author:@me state:open archived:false sort:created-desc")
+        #expect(model.settings.presets.allSatisfy { $0.query.hasPrefix(Preset.baseQuery) })
+        #expect(model.settings.presets.count == 5)
+        #expect(model.settings.interval == .minute)
+        model.remember("first", for: original)
+        let added = Preset(name: " My work ", query: "  repo:owner/repo is:pr  ")
+        #expect(model.save(added))
+        let trimmed = try #require(model.selected)
+        #expect(trimmed.name == "My work")
+        #expect(trimmed.query == "repo:owner/repo is:pr")
+        model.remember("second", for: trimmed)
+        model.togglePin()
+        model.toggleQuery()
+        model.setInterval(.fiveMinutes)
+        let restored = Dashboard(defaults: store)
+        #expect(restored.settings == model.settings)
+        #expect(restored.anchor(for: original.id) == "first")
+        #expect(restored.anchor(for: added.id) == "second")
+        var changed = trimmed
+        changed.name = "Renamed"
+        #expect(restored.save(changed))
+        #expect(restored.anchor(for: added.id) == "second")
+        changed.query += " draft:false"
+        #expect(restored.save(changed))
+        restored.remember("stale", for: trimmed)
+        #expect(restored.anchor(for: added.id) == nil)
+        #expect(restored.settings.presets.count == 6)
+        restored.delete(added.id)
+        #expect(restored.selected != nil && restored.selected != changed)
+        for preset in restored.settings.presets { restored.delete(preset.id) }
+        let empty = Dashboard(defaults: store)
+        #expect(empty.settings.presets.isEmpty)
+        #expect(empty.selected == nil)
+        #expect(empty.save(added))
+        #expect(empty.selected?.id == added.id)
+    }
+}
+
+@MainActor @Test("Empty and duplicate preset names cannot overwrite existing presets")
+func validation() async throws {
+    try await withStorage { store in
+        let model = Dashboard(defaults: store)
+        for preset in [Preset(name: " ", query: "is:pr"), Preset(name: "draft", query: "is:pr"), Preset(name: "x", query: "\n")] {
+            #expect(!model.save(preset))
+        }
+        #expect(model.settings.presets.count == 5)
+    }
+}
+
+@MainActor @Test("Ignore late network results and keep only the current preset's previous results on failure")
+func race() async throws {
+    try await withStorage { store in
+        let service = Responses()
+        let model = Dashboard(defaults: store, github: service)
+        model.setInterval(.off)
+        model.start()
+        try await eventually { await service.calls.count == 1 }
+        let second = model.settings.presets[1]
+        model.choose(second.id)
+        try await eventually { await service.calls.count == 2 }
+        await service.complete(1, limited: true)
+        try await eventually { !model.loading }
+        await service.complete()
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(model.result?.limited == true)
+        let previous = model.result?.timestamp
+        model.refresh()
+        model.refresh()
+        try await eventually { await service.calls.count == 3 }
+        await service.fail()
+        try await eventually { model.error != nil }
+        #expect(model.result?.timestamp == previous)
+        var modified = second
+        modified.query = "is:pr repo:test/another"
+        #expect(model.save(modified))
+        #expect(model.result == nil)
+        try await eventually { await service.calls.count == 4 }
+        await service.complete()
+        try await eventually { !model.loading }
+        #expect(model.error == nil)
+        model.stop()
+    }
+}
+
+@MainActor @Test("Automatic refresh waits for the previous fetch and respects interval and stop changes")
+func polling() async throws {
+    try await withStorage { store in
+        let service = Responses()
+        let clock = ClockStub()
+        let model = Dashboard(defaults: store, github: service, sleep: { await clock.wait($0) })
+        model.start()
+        try await eventually { await service.calls.count == 1 }
+        #expect(await clock.delays.isEmpty)
+        await service.complete()
+        try await eventually { await clock.delays == [.seconds(60)] }
+        await clock.tick()
+        try await eventually { await service.calls.count == 2 }
+        model.setInterval(.threeMinutes)
+        await service.fail()
+        try await eventually { await clock.delays.last == .seconds(180) }
+        model.setInterval(.off)
+        await clock.tick()
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(await service.calls.count == 2)
+        model.setInterval(.minute)
+        try await eventually { await clock.delays.count == 3 }
+        await clock.tick()
+        try await eventually { await service.calls.count == 3 }
+        model.setInterval(.off)
+        await service.complete()
+        try await eventually { !model.loading }
+        #expect(model.error == nil)
+        model.stop()
+    }
+}
+
+@Test("Process completion drains large output and supports a timeout")
+func processCompletion() async throws {
+    let head = URL(fileURLWithPath: "/usr/bin/head")
+    for _ in 0..<6 {
+        let bytes = try await GitHubCLI.run(head, arguments: ["-c", "131072", "/dev/zero"])
+        #expect(bytes.count == 131072)
+    }
+    await #expect(throws: GitHubFailure.self) {
+        try await GitHubCLI.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["5"], timeout: .milliseconds(100))
+    }
+}

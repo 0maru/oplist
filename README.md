@@ -1,0 +1,89 @@
+# Oplist
+
+**Own PR List** is a native macOS app for keeping track of your GitHub pull requests across repositories. Check approvals and CI in a small window, then open a PR in your default browser. The list stays open and remembers your place in each saved search.
+
+The interface is in Japanese. Oplist uses SwiftUI and AppKit, with no external Swift packages.
+
+## Get started
+
+You need macOS 15 or later, [GitHub CLI](https://cli.github.com/) signed in to github.com, and Xcode with Swift 6 to build the app.
+
+1. Check your GitHub session with `gh auth status --hostname github.com`. If needed, run `gh auth login --hostname github.com`.
+2. From the repository root, run `./Scripts/build-app.sh`.
+3. Open `dist/Oplist.app` in Finder. You can move it to Applications. You can close the terminal.
+
+The build script signs the app locally. It does not use a Developer ID certificate or notarize the bundle.
+
+## Saved searches
+
+Click the preset name or the **…** menu to add, edit, duplicate, or delete a preset. Each preset has a unique name and a [GitHub search query](https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests). The default search is
+
+```text
+is:pr author:@me state:open archived:false sort:created-desc
+```
+
+Oplist sends the query to GitHub unchanged. It keeps the result order, skips issues, and follows pagination up to the first 1,000 search results. Include `is:pr` to avoid spending that limit on issues.
+
+- **Approve** counts reviewers whose latest decisive review is an approval. Check the PR on GitHub for branch rules and the final merge decision.
+- **CI** shows the latest commit's combined check status. GitHub's `status:failure` search may match a different set of PRs.
+- **Date** shows creation time by default and update time for `sort:updated-desc` or `sort:updated-asc`. Hover over a row to see both timestamps.
+
+Only the selected preset refreshes automatically. Use the bottom menu to turn polling off or set it to 1, 3, 5, or 15 minutes. The default is one minute after each request finishes. A failed refresh leaves the last successful results visible with an error message. The pin keeps the window above other windows.
+
+## Keyboard controls
+
+| Action | Shortcut |
+| --- | --- |
+| Show or hide Oplist while running | Control + Option + P |
+| Switch between the first nine presets | ⌘1 through ⌘9 |
+| Select a PR and open it in the browser | ↑ or ↓, then Return |
+| Filter locally by title, repository, or PR number | ⌘F |
+| Close the filter or hide the window | Esc |
+| Add or edit a preset | ⌘N or ⌘E |
+| Refresh now | ⌘R |
+| Open settings | ⌘, |
+| Quit | ⌘Q |
+
+To change the global shortcut, click the shortcut field in settings and press the new combination. Use Command, Control, or Option with another key, or use a function key. Press Escape to cancel or Delete to clear the shortcut. If registration fails, the old shortcut remains active.
+
+Closing the window hides the app. Use the shortcut or the Dock to bring it back. Oplist does not install a login item.
+
+## Optional MCP integration
+
+Launch Oplist, then click **MCP 接続設定をコピー** in settings to copy the JSON configuration for its current location. Add the configuration to a trusted MCP client. If you move the app, copy the configuration again.
+
+For an installation in Applications, the configuration looks like this.
+
+```json
+{
+  "mcpServers": {
+    "oplist": {
+      "command": "/Applications/Oplist.app/Contents/MacOS/Oplist",
+      "args": ["--mcp"]
+    }
+  }
+}
+```
+
+The client launches a [stdio MCP server](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports#stdio) that forwards requests to the running app through a local macOS message port. It does not open a listening network socket. Close any editing or settings sheet before asking MCP to make changes.
+
+| Tool | Behavior |
+| --- | --- |
+| `list_presets` | Return preset IDs, names, queries, and selection state. |
+| `add_preset`, `edit_preset` | Save and select a preset using `name` and `query`. Editing also requires `id`. |
+| `select_preset`, `delete_preset` | Select or remove a local preset by `id`. |
+| `get_settings` | Read the current preset, refresh interval, shortcut, window settings, last successful refresh, and result count. |
+| `set_refresh_interval` | Set `seconds` to 0, 60, 180, 300, or 900. Zero turns polling off. |
+| `set_shortcut` | Set `shortcut` to a combination such as `Ctrl+Option+P` or to `off`. |
+| `set_window_pinned`, `set_query_visible` | Set `enabled` to true or false. |
+| `refresh` | Request an immediate refresh. Check `get_settings` for completion. |
+
+## Data and privacy
+
+GitHub CLI handles authentication. Oplist does not store tokens or write to GitHub. Search results stay in memory. Presets, per-preset scroll anchors, window position, and preferences are saved locally in macOS user defaults.
+
+Clients connected to MCP can read saved queries and change local settings. Queries may include private repository or organization names. Keep local configuration out of source control. MCP does not return PR content, diffs, or credentials.
+
+## Development
+
+Open `Package.swift` in Xcode or run `swift test` for the offline tests. To include read-only searches using the signed-in GitHub account, run `OPLIST_LIVE_TEST=1 swift test`. Quit other copies of Oplist before testing the global shortcut.

@@ -1,0 +1,201 @@
+import Foundation
+
+enum GitHubFailure: LocalizedError, Sendable {
+    case noCLI, signIn, timedOut, network, limit, invalidData, query(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .noCLI: "GitHub CLI（gh）が見つかりません。GitHub CLI をインストールしてください。"
+        case .signIn: "GitHub に接続するには、GitHub CLI で github.com にログインしてください。"
+        case .timedOut: "GitHub の応答がありません。時間をおいて再試行してください。"
+        case .network: "GitHub に接続できません。ネットワークを確認してください。"
+        case .limit: "GitHub API の利用上限に達しました。時間をおいて再試行してください。"
+        case .invalidData: "GitHub の応答を読み取れませんでした。もう一度更新してください。"
+        case .query(let message): "GitHub 検索エラー　" + message
+        }
+    }
+
+    static func classify(_ message: String) -> Self {
+        let lower = message.lowercased()
+        if ["auth login", "authentication", "bad credentials", "http 401", "not logged in"].contains(where: lower.contains) {
+            return .signIn
+        }
+        if lower.contains("rate limit") || lower.contains("rate_limit") { return .limit }
+        if lower.contains("timeout") || lower.contains("timed out") { return .timedOut }
+        if ["error connecting", "network", "no such host", "connection refused"].contains(where: lower.contains) {
+            return .network
+        }
+        return .query(String(message.trimmingCharacters(in: .whitespacesAndNewlines).prefix(260)))
+    }
+}
+
+public struct GitHub: PRSearching {
+    typealias Request = @Sendable (_ document: String, _ variables: [String: String]) async throws -> Data
+    private let request: Request
+
+    public init() { self.request = GitHubCLI.request }
+    init(request: @escaping Request) { self.request = request }
+
+    static let searchDocument = """
+        query Oplist($q: String!, $cursor: String) {
+          search(query: $q, type: ISSUE, first: 100, after: $cursor) {
+            issueCount
+            pageInfo { hasNextPage endCursor }
+            nodes {
+              __typename
+              ... on PullRequest {
+                id number title url state isDraft createdAt updatedAt reviewDecision
+                repository { nameWithOwner }
+                latestOpinionatedReviews(first: 100) {
+                  nodes { state }
+                  pageInfo { hasNextPage endCursor }
+                }
+                commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+              }
+            }
+          }
+        }
+        """
+
+    private static let moreReviews = """
+        query OplistReviews($id: ID!, $cursor: String!) {
+          node(id: $id) {
+            ... on PullRequest {
+              latestOpinionatedReviews(first: 100, after: $cursor) {
+                nodes { state }
+                pageInfo { hasNextPage endCursor }
+              }
+            }
+          }
+        }
+        """
+
+    public func search(_ query: String) async throws -> ResultPage {
+        var variables = ["q": query]
+        var items = [PullRequest]()
+        var seen = Set<String>()
+        var cursors = Set<String>()
+        for page in 1...10 {
+            try Task.checkCancellation()
+            let data = try await request(Self.searchDocument, variables)
+            guard let result = try Self.decode(data).search else { throw GitHubFailure.invalidData }
+            for case let .pull(node) in result.nodes.compactMap({ $0 }) where seen.insert(node.id).inserted {
+                try Task.checkCancellation()
+                items.append(try await convert(node))
+            }
+            if page == 10 || !result.pageInfo.hasNextPage {
+                let limited = result.pageInfo.hasNextPage || result.issueCount > 1000
+                return ResultPage(items: items, limited: limited)
+            }
+            guard let cursor = result.pageInfo.endCursor, cursors.insert(cursor).inserted else {
+                throw GitHubFailure.invalidData
+            }
+            variables["cursor"] = cursor
+        }
+        throw GitHubFailure.invalidData
+    }
+
+    private func convert(_ node: PRNode) async throws -> PullRequest {
+        guard node.url.scheme == "https", node.url.host == "github.com", node.url.user == nil,
+              node.url.path == "/\(node.repository.nameWithOwner)/pull/\(node.number)" else {
+            throw GitHubFailure.invalidData
+        }
+        // The API returns the latest decisive review for each reviewer, not every review event.
+        var reviews = node.latestOpinionatedReviews
+        var approved = reviews.approved
+        var cursors = Set<String>()
+        while reviews.pageInfo.hasNextPage {
+            try Task.checkCancellation()
+            guard let cursor = reviews.pageInfo.endCursor, cursors.insert(cursor).inserted else {
+                throw GitHubFailure.invalidData
+            }
+            let data = try await request(Self.moreReviews, ["id": node.id, "cursor": cursor])
+            guard let next = try Self.decode(data).node?.latestOpinionatedReviews else {
+                throw GitHubFailure.invalidData
+            }
+            reviews = next
+            approved += next.approved
+        }
+        let status = node.commits.nodes.last?.commit.statusCheckRollup?.state
+        return PullRequest(
+            id: node.id, title: node.title, repository: node.repository.nameWithOwner,
+            number: node.number, url: node.url, approvals: approved,
+            checks: CIStatus(rawValue: status ?? "NONE") ?? .unknown,
+            createdAt: node.createdAt, updatedAt: node.updatedAt,
+            isDraft: node.isDraft, state: node.state, changesRequested: node.reviewDecision == "CHANGES_REQUESTED"
+        )
+    }
+
+    private static func decode(_ data: Data) throws -> Payload {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let reply: Envelope
+        do {
+            reply = try decoder.decode(Envelope.self, from: data)
+        } catch { throw GitHubFailure.invalidData }
+        if let problem = reply.errors?.first { throw GitHubFailure.classify(problem.message) }
+        guard let payload = reply.data else { throw GitHubFailure.invalidData }
+        return payload
+    }
+}
+
+private struct Envelope: Decodable {
+    struct Failure: Decodable { let message: String }
+    let errors: [Failure]?
+    let data: Payload?
+}
+
+private struct Payload: Decodable {
+    struct Search: Decodable {
+        let nodes: [SearchNode?]
+        let pageInfo: PageInfo
+        let issueCount: Int
+    }
+    struct More: Decodable { let latestOpinionatedReviews: Reviews }
+    let search: Search?
+    let node: More?
+}
+
+private struct PageInfo: Decodable {
+    let hasNextPage: Bool
+    let endCursor: String?
+}
+
+private enum SearchNode: Decodable {
+    case pull(PRNode), other
+    private enum Keys: String, CodingKey { case __typename }
+    init(from decoder: Decoder) throws {
+        let type = try decoder.container(keyedBy: Keys.self).decode(String.self, forKey: .__typename)
+        self = type == "PullRequest" ? .pull(try PRNode(from: decoder)) : .other
+    }
+}
+
+private struct Reviews: Decodable {
+    struct Entry: Decodable { let state: String }
+    let nodes: [Entry]
+    let pageInfo: PageInfo
+    var approved: Int { nodes.filter { $0.state == "APPROVED" }.count }
+}
+
+private struct PRNode: Decodable {
+    struct Repo: Decodable { let nameWithOwner: String }
+    struct Commits: Decodable {
+        struct Item: Decodable {
+            struct Commit: Decodable {
+                struct Status: Decodable { let state: String }
+                let statusCheckRollup: Status?
+            }
+            let commit: Commit
+        }
+        let nodes: [Item]
+    }
+    let id, title, state: String
+    let number: Int
+    let url: URL
+    let repository: Repo
+    let createdAt, updatedAt: Date
+    let isDraft: Bool
+    let reviewDecision: String?
+    let latestOpinionatedReviews: Reviews
+    let commits: Commits
+}

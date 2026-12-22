@@ -1,0 +1,12 @@
+.build/
+.swiftpm/
+.DS_Store
+dist/
+xcuserdata/
+.env
+.env.*
+.mcp.json
+.codex/
+*.xcuserstate
+*.app/
+*.dSYM/
