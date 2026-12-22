@@ -190,7 +190,7 @@ func repositoryListing() {
     func row(_ repo: String, _ number: Int, _ title: String) -> PullRequest {
         let url = URL(string: "https://github.com/\(repo)/pull/\(number)")!
         return PullRequest(id: url.absoluteString, title: title, repository: repo, number: number, url: url,
-                           labels: [], approvals: 1, checks: .success, createdAt: Date(), updatedAt: Date(),
+                           labels: [], approvals: 1, ci: CIReport(status: .success), createdAt: Date(), updatedAt: Date(),
                            isDraft: false, state: "OPEN", changesRequested: false)
     }
     let items = [row("z/ui", 3, "Theme"), row("a/ui", 3, "Tests"), row("z/ui", 2, "Fix"),

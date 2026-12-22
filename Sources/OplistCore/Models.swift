@@ -79,7 +79,9 @@ public struct PullRequest: Identifiable, Equatable, Sendable {
     public let url: URL
     public let labels: [PRLabel]
     public let approvals: Int
-    public let checks: CIStatus
+    public let ci: CIReport
+    public var checks: CIStatus { ci.status }
+    public var checksURL: URL { url.appendingPathComponent("checks") }
     public let createdAt: Date
     public let updatedAt: Date
     public let isDraft: Bool

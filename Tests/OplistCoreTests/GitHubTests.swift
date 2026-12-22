@@ -11,7 +11,8 @@ func literalData() {
 }
 
 private func fixture(_ id: String, moreReviews: Bool = false, checks: String = "SUCCESS",
-                     labels: String = #"{"nodes":[],"pageInfo":{"hasNextPage":false}}"#) -> String {
+                     labels: String = #"{"nodes":[],"pageInfo":{"hasNextPage":false}}"#,
+                     contexts: String = "null") -> String {
     """
     {"__typename":"PullRequest","id":"\(id)","number":7,"title":"PR \(id)","state":"OPEN",
      "url":"https://github.com/demo/\(id)/pull/7","repository":{"nameWithOwner":"demo/\(id)"},
@@ -19,7 +20,7 @@ private func fixture(_ id: String, moreReviews: Bool = false, checks: String = "
      "labels":\(labels),
      "latestOpinionatedReviews":{"pageInfo":{"hasNextPage":\(moreReviews),"endCursor":"r"},
        "nodes":[{"state":"APPROVED"},{"state":"DISMISSED"},{"state":"CHANGES_REQUESTED"}]},
-     "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"\(checks)"}}}]}}
+     "statusCheckRollup":{"state":"\(checks)","contexts":\(contexts)}}
     """
 }
 
@@ -109,11 +110,94 @@ func badResults() async {
 @Test("Show a separate state for unavailable CI")
 func missingChecks() async throws {
     let service = GitHub { _, _ in
-        let node = fixture("none").replacingOccurrences(of: #"{"state":"SUCCESS"}"#, with: "null")
+        let node = fixture("none").replacingOccurrences(of: #"{"state":"SUCCESS","contexts":null}"#, with: "null")
         return page([node], more: false)
     }
     let result = try await service.search("is:pr")
     #expect(result.items.first?.checks == CIStatus.none)
+    #expect(result.items.first?.ci.checks.isEmpty == true)
+}
+
+@Test("Load job logs and legacy statuses with the list, showing problems before active and finished jobs")
+func checkDetails() async throws {
+    let log = "https://github.com/demo/web/actions/runs/123/job/456"
+    let contexts = """
+    {"totalCount":5,"nodes":[
+      {"__typename":"CheckRun","id":"1","name":"build","status":"COMPLETED","conclusion":"SUCCESS"},
+      {"__typename":"CheckRun","id":"2","name":"docs","status":"COMPLETED","conclusion":"SKIPPED"},
+      {"__typename":"CheckRun","id":"3","name":"lint","status":"IN_PROGRESS","conclusion":null},
+      {"__typename":"CheckRun","id":"4","name":"test","status":"COMPLETED","conclusion":"FAILURE",
+       "checkSuite":{"workflowRun":{"workflow":{"name":"CI"}}},"title":"  2 tests failed  ",
+       "detailsUrl":"\(log)","permalink":"https://github.com/demo/web/runs/456"},
+      {"__typename":"StatusContext","id":"5","context":"preview","state":"ERROR",
+       "description":"Could not deploy","targetUrl":"https://ci.example.org/preview"}
+    ]}
+    """
+    let service = GitHub { document, args in
+        #expect(!document.contains("commits(last:"))
+        #expect(document.contains("contexts(first: 100)"))
+        #expect(args == ["q": Preset.baseQuery])
+        return page([fixture("web", checks: "FAILURE", contexts: contexts)], more: false)
+    }
+    let results = try await service.search(Preset.baseQuery)
+    let pr = try #require(results.items.first)
+    #expect(pr.checksURL.absoluteString == "https://github.com/demo/web/pull/7/checks")
+    let checks = pr.ci.checks
+    #expect(checks.map(\.phase) == [.failed, .error, .running, .success, .skipped])
+    let first = try #require(checks.first)
+    #expect(first.name == "test")
+    #expect(first.workflow == "CI")
+    #expect(first.summary == "2 tests failed")
+    #expect(first.url?.absoluteString == log)
+    #expect(first.hasJobLog)
+    let status = try #require(checks.first { $0.name == "preview" })
+    #expect(status.summary == "Could not deploy")
+    #expect(status.url?.host == "ci.example.org")
+    #expect(!status.hasJobLog)
+}
+
+@Test("A partial check page keeps the overall status and never triggers a second request")
+func limitedChecks() async throws {
+    actor Counter {
+        var calls = 0
+        func record() { calls += 1 }
+    }
+    let counter = Counter()
+    let nodes = (1...100).map {
+        #"{"__typename":"CheckRun","id":"\#($0)","name":"test","status":"COMPLETED","conclusion":"SUCCESS"}"#
+    }
+    let contexts = #"{"totalCount":101,"nodes":[\#(nodes.joined(separator: ","))]}"#
+    let service = GitHub { _, _ in
+        await counter.record()
+        return page([fixture("web", checks: "FAILURE", contexts: contexts)], more: false)
+    }
+    let results = try await service.search(Preset.baseQuery)
+    let report = try #require(results.items.first?.ci)
+    #expect(report.status == .failed)
+    #expect(report.checks.count == 100)
+    #expect(report.totalCount == 101)
+    #expect(await counter.calls == 1)
+}
+
+@Test("Ignore unusable links and tolerate missing, pending and unfamiliar check results")
+func incompleteChecks() throws {
+    let data = """
+    {"state":"PENDING","contexts":{"totalCount":7,"nodes":[
+      null,{"__typename":"FutureCheck"},
+      {"__typename":"CheckRun","id":"a","name":"test","status":"QUEUED","title":"test",
+       "detailsUrl":"file:///tmp/test","permalink":"https://github.com/demo/web/runs/6"},
+      {"__typename":"CheckRun","id":"b","name":"deploy","conclusion":"TIMED_OUT","detailsUrl":"custom:open"},
+      {"__typename":"CheckRun","id":"c","name":"unit","status":"FUTURE","detailsUrl":"https://user@localhost"},
+      {"__typename":"StatusContext","id":"d","context":"lint","state":"PENDING","targetUrl":"http://example.org"},
+      {"__typename":"CheckRun","id":"e","name":"build","conclusion":"CANCELLED"}
+    ]}}
+    """
+    let ci = try JSONDecoder().decode(CIReport.self, from: Data(data.utf8))
+    #expect(ci.status == .pending)
+    #expect(ci.checks.map(\.phase) == [.timedOut, .pending, .queued, .unknown, .cancelled])
+    #expect(ci.checks.compactMap(\.url).map(\.absoluteString) == ["https://github.com/demo/web/runs/6"])
+    #expect(ci.checks.allSatisfy { $0.summary == nil && !$0.hasJobLog })
+    #expect(ci.totalCount == 7)
 }
 
 @Test("Live search returns only matching PRs in GitHub order", .enabled(if: ProcessInfo.processInfo.environment["OPLIST_LIVE_TEST"] == "1"))
@@ -123,7 +207,9 @@ func liveSearch() async throws {
     for preset in defaults {
         let results = try await client.search(preset.query)
         let labeled = results.items.filter { !$0.labels.isEmpty }
-        print("Oplist live \(preset.name) \(results.items.count) results, \(labeled.count) with labels")
+        let checks = results.items.flatMap(\.ci.checks)
+        print("Oplist live \(preset.name) \(results.items.count) results, \(labeled.count) with labels, \(checks.count) checks")
+        #expect(checks.allSatisfy { !$0.name.isEmpty && ($0.url == nil || $0.url?.scheme == "https") })
         #expect(labeled.allSatisfy { pr in pr.labels.allSatisfy { !$0.name.isEmpty && $0.color.count == 6 } })
         #expect(results.items.allSatisfy { $0.state == "OPEN" })
         #expect(results.items.allSatisfy { $0.url.host == "github.com" })

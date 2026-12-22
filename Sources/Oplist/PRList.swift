@@ -83,7 +83,8 @@ struct PRList: View {
 
     private func rows(_ items: [PullRequest]) -> some View {
         ForEach(items) { pr in
-            PRRow(pr: pr, compact: compact, byUpdate: byUpdate, grouped: grouped, selected: desk.selectedRow == pr.id,
+            PRRow(pr: pr, fetchedAt: desk.dashboard.result?.timestamp, compact: compact,
+                  byUpdate: byUpdate, grouped: grouped, selected: desk.selectedRow == pr.id,
                   rule: desk.dashboard.settings.firstRule(for: pr.labels), separateBadge: (contentWidth ?? 0) >= 760) {
                 desk.open(pr)
             }.id(pr.id)
@@ -117,8 +118,18 @@ struct PRList: View {
     }
 }
 
+// Place the CI button above the row button so a click on CI never opens the PR.
+private struct CIAnchor: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? { nil }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = nextValue() ?? value
+    }
+}
+
 private struct PRRow: View {
     let pr: PullRequest
+    let fetchedAt: Date?
     let compact: Bool
     let byUpdate: Bool
     let grouped: Bool
@@ -148,7 +159,7 @@ private struct PRRow: View {
                         .padding(.leading, 6).layoutPriority(1)
                 }
                 approvals.frame(width: 78)
-                checks.frame(width: 76)
+                checks
                 date.frame(width: 76, alignment: .trailing)
                 arrow.frame(width: 28, alignment: .trailing)
             }
@@ -189,6 +200,16 @@ private struct PRRow: View {
             Button("リンクをコピー", systemImage: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(pr.url.absoluteString, forType: .string)
+            }
+        }
+        .overlayPreferenceValue(CIAnchor.self) { anchor in
+            if let anchor {
+                GeometryReader { proxy in
+                    let rect = proxy[anchor]
+                    CIIndicator(pr: pr, fetchedAt: fetchedAt, compact: compact)
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                }
             }
         }
     }
@@ -249,12 +270,9 @@ private struct PRRow: View {
     }
 
     private var checks: some View {
-        HStack(spacing: 4) {
-            if compact { Text("CI").foregroundStyle(.secondary) }
-            Image(systemName: pr.checks.symbol).foregroundStyle(pr.checks.color).font(.system(size: 13))
-            Text(pr.checks.title).foregroundStyle(pr.checks == .failed || pr.checks == .error ? Color.red : .primary)
-        }
-        .font(.system(size: 12)).accessibilityElement(children: .ignore).accessibilityLabel("CI \(pr.checks.title)")
+        Color.clear.frame(width: compact ? 82 : 76, height: 24)
+            .anchorPreference(key: CIAnchor.self, value: .bounds) { $0 }
+            .accessibilityHidden(true)
     }
 
     private var date: some View {
@@ -336,7 +354,7 @@ private struct MetadataFlow: Layout {
     }
 }
 
-private extension CIStatus {
+extension CIStatus {
     var title: String {
         switch self {
         case .success: "成功"

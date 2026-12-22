@@ -28,10 +28,16 @@ Click **リポジトリ別** or press ⌘G to group PRs by repository. Each head
 
 - **Labels** appear below the PR title in both layouts. Each badge uses the label color from GitHub. Badges wrap on narrow windows. Hover over the row to read the full names.
 - **Approve** counts reviewers whose latest decisive review is an approval. Check the PR on GitHub for branch rules and the final merge decision.
-- **CI** shows the latest commit's combined check status. GitHub's `status:failure` search may match a different set of PRs.
+- **CI** shows GitHub's combined status for the latest commit. Hover over the status to see individual checks, or click to keep the details open until you click outside. GitHub's `status:failure` search may match a different set of PRs.
 - **Date** shows creation time by default and update time for `sort:updated-desc` or `sort:updated-asc`. Hover over a row to see both timestamps.
 
 Only the selected preset refreshes automatically. Use the bottom menu to turn polling off or set it to 1, 3, 5, or 15 minutes. The default is one minute after each request finishes. A failed refresh leaves the last successful results visible with an error message. The pin keeps the window above other windows.
+
+## Inspect CI
+
+Failed checks appear first, followed by active jobs and other results. Each entry shows the job name and, when available, its workflow and a short message from the check provider. Choose **ログ** to open a GitHub Actions job, **詳細** for other GitHub details, or the displayed domain for an external CI provider. Only HTTPS links are available. The footer opens the PR's Checks tab.
+
+The timestamp shows when the list last refreshed. Press ⌘R for a fresh snapshot. The search query includes up to 100 checks per PR. Hovering and clicking the status make no API requests. If some checks are missing, the panel shows the displayed and total counts. The overall status still covers all checks. Oplist does not download log files.
 
 ## Label display rules
 

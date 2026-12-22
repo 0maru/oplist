@@ -54,7 +54,20 @@ public struct GitHub: PRSearching {
                   nodes { state }
                   pageInfo { hasNextPage endCursor }
                 }
-                commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+                statusCheckRollup {
+                  state
+                  contexts(first: 100) {
+                    totalCount
+                    nodes {
+                      __typename
+                      ... on CheckRun {
+                        id name status conclusion title detailsUrl permalink
+                        checkSuite { workflowRun { workflow { name } } }
+                      }
+                      ... on StatusContext { id context state description targetUrl }
+                    }
+                  }
+                }
               }
             }
           }
@@ -153,11 +166,10 @@ public struct GitHub: PRSearching {
             reviews = next
             approved += next.approved
         }
-        let status = node.commits.nodes.last?.commit.statusCheckRollup?.state
         return PullRequest(
             id: node.id, title: node.title, repository: node.repository.nameWithOwner,
             number: node.number, url: node.url, labels: try await labels(for: node), approvals: approved,
-            checks: CIStatus(rawValue: status ?? "NONE") ?? .unknown,
+            ci: node.statusCheckRollup ?? CIReport(status: .none),
             createdAt: node.createdAt, updatedAt: node.updatedAt,
             isDraft: node.isDraft, state: node.state, changesRequested: node.reviewDecision == "CHANGES_REQUESTED"
         )
@@ -224,16 +236,6 @@ private struct Labels: Decodable {
 
 private struct PRNode: Decodable {
     struct Repo: Decodable { let nameWithOwner: String }
-    struct Commits: Decodable {
-        struct Item: Decodable {
-            struct Commit: Decodable {
-                struct Status: Decodable { let state: String }
-                let statusCheckRollup: Status?
-            }
-            let commit: Commit
-        }
-        let nodes: [Item]
-    }
     let id, title, state: String
     let number: Int
     let url: URL
@@ -243,5 +245,5 @@ private struct PRNode: Decodable {
     let reviewDecision: String?
     let labels: Labels?
     let latestOpinionatedReviews: Reviews
-    let commits: Commits
+    let statusCheckRollup: CIReport?
 }
