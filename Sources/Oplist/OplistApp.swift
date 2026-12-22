@@ -65,7 +65,7 @@ final class OplistApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        if !desk.hasModal { NSApp.hide(nil) }
+        if !desk.hasModal { desk.hide() }
         return false
     }
 
@@ -85,6 +85,7 @@ final class OplistApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc private func refresh() { if !desk.hasModal { desk.dashboard.refresh() } }
     @objc private func find() { if !desk.hasModal { desk.beginFind() } }
+    @objc private func toggleGrouping() { if !desk.hasModal { desk.toggleGrouping() } }
     @objc private func showWindow() { desk.show() }
 
     private func makeMenu() -> NSMenu {
@@ -106,6 +107,7 @@ final class OplistApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         file.addItem(withTitle: "プリセットを追加…", action: #selector(newPreset), keyEquivalent: "n").target = self
         file.addItem(withTitle: "プリセットを編集…", action: #selector(editPreset), keyEquivalent: "e").target = self
         file.addItem(.separator())
+        file.addItem(withTitle: "リポジトリ別の表示を切り替える", action: #selector(toggleGrouping), keyEquivalent: "g").target = self
         file.addItem(withTitle: "更新", action: #selector(refresh), keyEquivalent: "r").target = self
         let edit = group("編集")
         for (title, action, key) in [
@@ -132,6 +134,7 @@ private final class DeskWindow: NSWindow {
 
     override func sendEvent(_ event: NSEvent) {
         guard event.type == .keyDown, let desk, !desk.hasModal else { return super.sendEvent(event) }
+        if desk.hotkey.handleKeyDown(event) { return }
         let modifiers = event.modifierFlags.intersection([.option, .command, .control, .shift])
         if modifiers == .command, let key = event.charactersIgnoringModifiers, let number = Int(key),
            (1...9).contains(number), number <= desk.dashboard.settings.presets.count {
@@ -143,7 +146,7 @@ private final class DeskWindow: NSWindow {
         }
         switch Int(event.keyCode) {
         case kVK_Escape:
-            if desk.find { desk.endFind() } else { NSApp.hide(nil) }
+            if desk.find { desk.endFind() } else { desk.hide() }
         case kVK_DownArrow: desk.move(1)
         case kVK_UpArrow: desk.move(-1)
         case kVK_Return, kVK_ANSI_KeypadEnter:

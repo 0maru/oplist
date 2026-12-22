@@ -104,7 +104,8 @@ public final class Dashboard {
     private func clearResults(_ id: UUID) {
         snapshots[id] = nil
         recent[id] = nil
-        defaults.removeObject(forKey: Self.anchorKey(id))
+        defaults.removeObject(forKey: Self.anchorKey(id, grouped: false))
+        defaults.removeObject(forKey: Self.anchorKey(id, grouped: true))
     }
 
     private func reloadSelection() {
@@ -122,16 +123,19 @@ public final class Dashboard {
 
     public func togglePin() { settings.pinned.toggle() }
     public func toggleQuery() { settings.showsQuery.toggle() }
+    public func setGrouping(_ enabled: Bool) { settings.groupByRepository = enabled }
 
-    private static func anchorKey(_ id: UUID) -> String { "anchor." + id.uuidString }
-
-    public func anchor(for id: UUID) -> String? {
-        defaults.string(forKey: Self.anchorKey(id))
+    private static func anchorKey(_ id: UUID, grouped: Bool) -> String {
+        (grouped ? "anchor.byRepository." : "anchor.") + id.uuidString
     }
 
-    public func remember(_ anchor: String?, for preset: Preset) {
+    public func anchor(for id: UUID) -> String? {
+        defaults.string(forKey: Self.anchorKey(id, grouped: settings.groupByRepository))
+    }
+
+    public func remember(_ anchor: String?, for preset: Preset, grouped: Bool? = nil) {
         guard let anchor, settings.presets.contains(where: { $0.id == preset.id && $0.query == preset.query }) else { return }
-        defaults.set(anchor, forKey: Self.anchorKey(preset.id))
+        defaults.set(anchor, forKey: Self.anchorKey(preset.id, grouped: grouped ?? settings.groupByRepository))
     }
 
     public func refresh() {

@@ -102,6 +102,60 @@ func validation() async throws {
     }
 }
 
+@MainActor @Test("Settings from older versions keep their presets and each layout remembers its own anchor")
+func groupingMigration() async throws {
+    try await withStorage { store in
+        let preset = Preset(name: "Custom", query: "is:pr repo:demo/one")
+        var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(Preferences(presets: [preset]))) as? JSONObject)
+        old.removeValue(forKey: "groupByRepository")
+        old["interval"] = 300
+        old["pinned"] = true
+        store.set(try JSONSerialization.data(withJSONObject: old), forKey: "dashboard.settings.v1")
+        let model = Dashboard(defaults: store)
+        #expect(model.selected == preset)
+        #expect(model.settings.interval == .fiveMinutes)
+        #expect(model.settings.pinned)
+        #expect(!model.settings.groupByRepository)
+        model.remember("flat-row", for: preset)
+        model.setGrouping(true)
+        #expect(model.anchor(for: preset.id) == nil)
+        model.remember("group-row", for: preset)
+        let restored = Dashboard(defaults: store)
+        #expect(restored.settings.groupByRepository)
+        #expect(restored.anchor(for: preset.id) == "group-row")
+        restored.setGrouping(false)
+        #expect(restored.anchor(for: preset.id) == "flat-row")
+        restored.delete(preset.id)
+        #expect(restored.anchor(for: preset.id) == nil)
+        restored.setGrouping(true)
+        #expect(restored.anchor(for: preset.id) == nil)
+    }
+}
+
+@Test("Repository sections match navigation, honor search order and keep equal names under different owners separate")
+func repositoryListing() {
+    func row(_ repo: String, _ number: Int, _ title: String) -> PullRequest {
+        let url = URL(string: "https://github.com/\(repo)/pull/\(number)")!
+        return PullRequest(id: url.absoluteString, title: title, repository: repo, number: number, url: url,
+                           approvals: 1, checks: .success, createdAt: Date(), updatedAt: Date(),
+                           isDraft: false, state: "OPEN", changesRequested: false)
+    }
+    let items = [row("z/ui", 3, "Theme"), row("a/ui", 3, "Tests"), row("z/ui", 2, "Fix"),
+                 row("a/api", 5, "Fix"), row("a/ui", 1, "Tests")]
+    let flat = PRListing(items, filter: "", groupByRepository: false)
+    #expect(flat.groups.isEmpty)
+    #expect(flat.items == items)
+    let grouped = PRListing(items, filter: "", groupByRepository: true)
+    #expect(grouped.groups.map(\.id) == ["z/ui", "a/ui", "a/api"])
+    #expect(grouped.groups.map { $0.items.count } == [2, 2, 1])
+    #expect(grouped.items == [items[0], items[2], items[1], items[4], items[3]])
+    let filtered = PRListing(items, filter: " FIX ", groupByRepository: true)
+    #expect(filtered.groups.map(\.id) == ["z/ui", "a/api"])
+    #expect(filtered.items == [items[2], items[3]])
+    #expect(PRListing(items, filter: "#3", groupByRepository: true).groups.count == 2)
+    #expect(PRListing(items, filter: "empty", groupByRepository: true).groups.isEmpty)
+}
+
 @MainActor @Test("Ignore late network results and keep only the current preset's previous results on failure")
 func race() async throws {
     try await withStorage { store in

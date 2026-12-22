@@ -34,7 +34,7 @@ func recording() {
     #expect(notification == nil)
     let listing = try send(#"{"jsonrpc":"2.0","method":"tools/list","id":2}"#)
     let entries = try #require((listing?["result"] as? JSONObject)?["tools"] as? [JSONObject])
-    #expect(entries.count == 11)
+    #expect(entries.contains { $0["name"] as? String == "set_group_by_repository" })
     let invalid = try send(#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"unknown"},"id":5}"#)
     #expect((invalid?["error"] as? JSONObject)?["code"] as? Int == -32602)
 }
@@ -51,7 +51,8 @@ func recording() {
         let request = MCP.json(["jsonrpc": "2.0", "method": "tools/call", "id": 1,
                                 "params": ["name": name, "arguments": args] as JSONObject] as JSONObject)
         let data = MCP.reply(request) { call in
-            MCP.execute(call, dashboard: model, shortcut: hotkey, changeShortcut: { hotkey = $0; return nil }, busy: busy)
+            MCP.execute(call, dashboard: model, shortcut: hotkey, windowVisible: true,
+                        changeShortcut: { hotkey = $0; return nil }, busy: busy)
         }
         let reply = try #require(JSONSerialization.jsonObject(with: data ?? Data()) as? JSONObject)
         let result = try #require(reply["result"] as? JSONObject)
@@ -81,11 +82,16 @@ func recording() {
     try call("set_window_pinned", ["enabled":true])
     try call("set_window_pinned", ["enabled":0], fails: true)
     try call("set_query_visible", ["enabled":true])
+    try call("set_group_by_repository", ["enabled":true])
+    try call("set_group_by_repository", ["enabled":true])
+    try call("set_group_by_repository", ["enabled":"false"], fails: true)
     let state = try call("get_settings")
     #expect(state["shortcut"] as? String == "⌃⌥M")
     #expect(state["seconds"] as? Int == 180)
     #expect(state["pinned"] as? Bool == true)
     #expect(state["show_query"] as? Bool == true)
+    #expect(state["group_by_repository"] as? Bool == true)
+    #expect(state["window_visible"] as? Bool == true)
     #expect(state["refresh_status"] as? String == "idle")
     #expect(Dashboard(defaults: defaults).settings == model.settings)
 }

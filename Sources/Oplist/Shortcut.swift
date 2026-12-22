@@ -13,9 +13,12 @@ final class ShortcutManager {
     @ObservationIgnored private var registration: EventHotKeyRef?
     @ObservationIgnored private var handler: EventHandlerRef?
     @ObservationIgnored var action: (() -> Void)?
+    @ObservationIgnored private var press = ShortcutPress()
 
     func install() {
-        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        var types = [kEventHotKeyPressed, kEventHotKeyReleased].map {
+            EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32($0))
+        }
         let result = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
             guard let event, let context else { return OSStatus(eventNotHandledErr) }
             var key = EventHotKeyID()
@@ -23,11 +26,13 @@ final class ShortcutManager {
                 EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size, nil, &key)
             guard status == noErr, key.signature == 0x4F504C53 else { return OSStatus(eventNotHandledErr) }
             let manager = Unmanaged<ShortcutManager>.fromOpaque(context).takeUnretainedValue()
+            let pressed = GetEventKind(event) == UInt32(kEventHotKeyPressed)
             MainActor.assumeIsolated {
+                guard manager.press.update(pressed: pressed) else { return }
                 if manager.recording { manager.stopRecording() } else { manager.action?() }
             }
             return noErr
-        }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &handler)
+        }, types.count, &types, Unmanaged.passUnretained(self).toOpaque(), &handler)
         guard result == noErr else {
             error = "ショートカットを初期化できませんでした。"
             return
@@ -48,13 +53,26 @@ final class ShortcutManager {
         }
     }
 
-    private func capture(_ event: NSEvent) {
-        if Int(event.keyCode) == kVK_Escape { stopRecording(); return }
+    // A key-down delivered directly to the front window can bypass the global handler.
+    func handleKeyDown(_ event: NSEvent) -> Bool {
+        guard !recording, value != .off, UInt32(event.keyCode) == value.code,
+              modifiers(event) == value.modifiers else { return false }
+        if !event.isARepeat && !press.held { action?() }
+        return true
+    }
+
+    private func modifiers(_ event: NSEvent) -> UInt32 {
         var flags: UInt32 = 0
         if event.modifierFlags.contains(.command) { flags |= UInt32(cmdKey) }
         if event.modifierFlags.contains(.control) { flags |= UInt32(controlKey) }
         if event.modifierFlags.contains(.option) { flags |= UInt32(optionKey) }
         if event.modifierFlags.contains(.shift) { flags |= UInt32(shiftKey) }
+        return flags
+    }
+
+    private func capture(_ event: NSEvent) {
+        if Int(event.keyCode) == kVK_Escape { stopRecording(); return }
+        let flags = modifiers(event)
         if Int(event.keyCode) == kVK_Delete && flags == 0 { change(.off); return }
         guard let candidate = Shortcut(code: UInt32(event.keyCode), modifiers: flags) else {
             hint = "⌘、⌃、⌥ のどれかを押しながらキーを入力してください。"
@@ -85,6 +103,7 @@ final class ShortcutManager {
                 }
             }
             if let registration { UnregisterEventHotKey(registration) }
+            press = ShortcutPress()
             registration = newKey
             value = choice
         }

@@ -120,6 +120,21 @@ struct DashboardView: View {
                     if desk.find { desk.endFind() } else { desk.beginFind() }
                 }
             }
+            if width >= 480 {
+                Button(action: desk.toggleGrouping) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "square.stack.3d.up").font(.system(size: 14, weight: .medium))
+                        if width >= 770 { Text("リポジトリ別").font(.system(size: 12, weight: .medium)) }
+                    }
+                    .foregroundStyle(model.settings.groupByRepository ? Color.accentColor : .secondary)
+                    .padding(.horizontal, 7).frame(height: 28).fixedSize()
+                    .background(Color.accentColor.opacity(model.settings.groupByRepository ? 0.12 : 0),
+                                in: RoundedRectangle(cornerRadius: 7))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).help("リポジトリ別の表示を切り替える　⌘G")
+                .accessibilityLabel("リポジトリ別").accessibilityValue(model.settings.groupByRepository ? "オン" : "オフ")
+            }
             if width > 410 || model.settings.pinned {
                 iconButton(model.settings.pinned ? "pin.fill" : "pin", "最前面に固定", active: model.settings.pinned) {
                     model.togglePin()
@@ -134,6 +149,7 @@ struct DashboardView: View {
                 if width <= 455 {
                     Button("一覧を絞り込む", systemImage: "magnifyingglass", action: desk.beginFind)
                 }
+                Toggle("リポジトリ別に表示", isOn: Binding(get: { model.settings.groupByRepository }, set: model.setGrouping))
                 Toggle("最前面に固定", isOn: Binding(get: { model.settings.pinned }, set: { _ in model.togglePin() }))
                 Button("設定…", systemImage: "gearshape") { desk.showingSettings = true }
             } label: {
@@ -183,13 +199,15 @@ struct DashboardView: View {
     @ViewBuilder private func mainList(compact: Bool) -> some View {
         if let preset = model.selected {
             if let result = model.result {
+                let listing = desk.listing
                 if result.items.isEmpty {
                     empty("条件に一致するPRはありません", "tray", "検索条件を編集", { desk.editing = preset })
-                } else if desk.items.isEmpty {
+                } else if listing.items.isEmpty {
                     empty("絞り込みに一致するPRはありません", "magnifyingglass", "絞り込みを解除", desk.endFind)
                 } else {
-                    PRList(desk: desk, preset: preset, items: desk.items, compact: compact)
-                        .id(ListKey(id: preset.id, query: preset.query, filter: desk.filter))
+                    PRList(desk: desk, preset: preset, listing: listing, compact: compact)
+                        .id(ListKey(id: preset.id, query: preset.query, filter: desk.filter,
+                                    grouped: model.settings.groupByRepository))
                 }
             } else if let error = model.error {
                 VStack(spacing: 12) {
@@ -276,4 +294,5 @@ struct DashboardView: View {
 private struct ListKey: Hashable {
     let id: UUID
     let query, filter: String
+    let grouped: Bool
 }

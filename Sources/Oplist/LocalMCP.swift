@@ -18,7 +18,8 @@ final class LocalMCP {
                   let call = try? JSONSerialization.jsonObject(with: data as Data) as? JSONObject else { return nil }
             let desk = Unmanaged<Desk>.fromOpaque(pointer).takeUnretainedValue()
             let response = MainActor.assumeIsolated {
-                let result = MCP.execute(call, dashboard: desk.dashboard, shortcut: desk.hotkey.value, changeShortcut: {
+                let result = MCP.execute(call, dashboard: desk.dashboard, shortcut: desk.hotkey.value,
+                                         windowVisible: desk.windowVisible, changeShortcut: {
                     desk.hotkey.change($0)
                     return desk.hotkey.error
                 }, busy: desk.hasModal)

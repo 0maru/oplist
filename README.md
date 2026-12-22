@@ -24,6 +24,8 @@ is:pr author:@me state:open archived:false sort:created-desc
 
 Oplist sends the query to GitHub unchanged. It keeps the result order, skips issues, and follows pagination up to the first 1,000 search results. Include `is:pr` to avoid spending that limit on issues.
 
+Click **リポジトリ別** or press ⌘G to group PRs by repository. Each header shows the owner, repository name, and number of matching PRs. Repositories appear in the order of their first match. PRs within each repository keep their GitHub order. Filtering updates the counts and hides empty groups. Oplist remembers the layout and saves a separate scroll position for each layout in each preset.
+
 - **Approve** counts reviewers whose latest decisive review is an approval. Check the PR on GitHub for branch rules and the final merge decision.
 - **CI** shows the latest commit's combined check status. GitHub's `status:failure` search may match a different set of PRs.
 - **Date** shows creation time by default and update time for `sort:updated-desc` or `sort:updated-asc`. Hover over a row to see both timestamps.
@@ -35,6 +37,7 @@ Only the selected preset refreshes automatically. Use the bottom menu to turn po
 | Action | Shortcut |
 | --- | --- |
 | Show or hide Oplist while running | Control + Option + P |
+| Toggle grouping by repository | ⌘G |
 | Switch between the first nine presets | ⌘1 through ⌘9 |
 | Select a PR and open it in the browser | ↑ or ↓, then Return |
 | Filter locally by title, repository, or PR number | ⌘F |
@@ -46,7 +49,7 @@ Only the selected preset refreshes automatically. Use the bottom menu to turn po
 
 To change the global shortcut, click the shortcut field in settings and press the new combination. Use Command, Control, or Option with another key, or use a function key. Press Escape to cancel or Delete to clear the shortcut. If registration fails, the old shortcut remains active.
 
-Closing the window hides the app. Use the shortcut or the Dock to bring it back. Oplist does not install a login item.
+The shortcut hides the window when it is visible, even if another app has focus. It brings the window forward when hidden, minimized, or fully covered. Closing the window hides the app. Use the shortcut or the Dock to bring it back. Oplist does not install a login item.
 
 ## Optional MCP integration
 
@@ -72,10 +75,11 @@ The client launches a [stdio MCP server](https://modelcontextprotocol.io/specifi
 | `list_presets` | Return preset IDs, names, queries, and selection state. |
 | `add_preset`, `edit_preset` | Save and select a preset using `name` and `query`. Editing also requires `id`. |
 | `select_preset`, `delete_preset` | Select or remove a local preset by `id`. |
-| `get_settings` | Read the current preset, refresh interval, shortcut, window settings, last successful refresh, and result count. |
+| `get_settings` | Read the current preset, refresh interval, shortcut, window settings, `window_visible`, `group_by_repository`, last successful refresh, and result count. |
 | `set_refresh_interval` | Set `seconds` to 0, 60, 180, 300, or 900. Zero turns polling off. |
 | `set_shortcut` | Set `shortcut` to a combination such as `Ctrl+Option+P` or to `off`. |
 | `set_window_pinned`, `set_query_visible` | Set `enabled` to true or false. |
+| `set_group_by_repository` | Set `enabled` to true for repository sections or false for a flat list. |
 | `refresh` | Request an immediate refresh. Check `get_settings` for completion. |
 
 ## Data and privacy

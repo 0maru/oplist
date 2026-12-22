@@ -92,6 +92,11 @@ struct SettingsView: View {
                     }.labelsHidden().frame(width: 170)
                 }
                 GridRow {
+                    Text("一覧")
+                    Toggle("リポジトリ別に表示", isOn: Binding(get: { desk.dashboard.settings.groupByRepository },
+                                                          set: desk.dashboard.setGrouping))
+                }
+                GridRow {
                     Text("ウインドウ")
                     Toggle("最前面に固定", isOn: Binding(get: { desk.dashboard.settings.pinned },
                                                    set: { _ in desk.dashboard.togglePin() }))

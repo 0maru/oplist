@@ -4,7 +4,8 @@ import OplistCore
 struct PRList: View {
     let desk: Desk
     let preset: Preset
-    let items: [PullRequest]
+    let listing: PRListing
+    private var grouped: Bool { !listing.groups.isEmpty }
     let compact: Bool
     @State private var top: String?
     @State private var contentWidth: CGFloat?
@@ -17,14 +18,14 @@ struct PRList: View {
         return nil
     }
 
-    init(desk: Desk, preset: Preset, items: [PullRequest], compact: Bool) {
+    init(desk: Desk, preset: Preset, listing: PRListing, compact: Bool) {
         self.desk = desk
         self.preset = preset
-        self.items = items
+        self.listing = listing
         self.compact = compact
         self.rememberPosition = desk.filter.isEmpty
         let stored = desk.dashboard.anchor(for: preset.id)
-        _top = State(initialValue: desk.filter.isEmpty && items.contains(where: { $0.id == stored }) ? stored : nil)
+        _top = State(initialValue: desk.filter.isEmpty && listing.items.contains(where: { $0.id == stored }) ? stored : nil)
     }
 
     var body: some View {
@@ -51,10 +52,17 @@ struct PRList: View {
             }
             ScrollViewReader { reader in
                 ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(items) { pr in
-                            PRRow(pr: pr, compact: compact, byUpdate: byUpdate, selected: desk.selectedRow == pr.id) { desk.open(pr) }
-                                .id(pr.id)
+                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        if grouped {
+                            ForEach(listing.groups) { group in
+                                Section {
+                                    rows(group.items)
+                                } header: {
+                                    repositoryHeader(group)
+                                }
+                            }
+                        } else {
+                            rows(listing.items)
                         }
                     }
                     .scrollTargetLayout()
@@ -64,7 +72,7 @@ struct PRList: View {
                 }
                 .scrollPosition(id: $top, anchor: .top)
                 .onChange(of: top) {
-                    if rememberPosition { desk.dashboard.remember(top, for: preset) }
+                    if rememberPosition { desk.dashboard.remember(top, for: preset, grouped: grouped) }
                 }
                 .onChange(of: desk.scrollRequest) {
                     if let id = desk.selectedRow { reader.scrollTo(id) }
@@ -72,12 +80,47 @@ struct PRList: View {
             }
         }
     }
+
+    private func rows(_ items: [PullRequest]) -> some View {
+        ForEach(items) { pr in
+            PRRow(pr: pr, compact: compact, byUpdate: byUpdate, grouped: grouped, selected: desk.selectedRow == pr.id) {
+                desk.open(pr)
+            }.id(pr.id)
+        }
+    }
+
+    private func repositoryHeader(_ group: PRListing.Group) -> some View {
+        let parts = group.id.split(separator: "/", maxSplits: 1)
+        return HStack(spacing: 7) {
+            Image(systemName: "book.closed").font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+            HStack(spacing: 3) {
+                if parts.count == 2 {
+                    Text("\(parts[0]) /").foregroundStyle(.secondary).truncationMode(.middle)
+                }
+                Text(String(parts.last ?? "")).fontWeight(.semibold).layoutPriority(1).truncationMode(.middle)
+            }
+            .font(.system(size: 13)).lineLimit(1)
+            Text("\(group.items.count)").font(.system(size: 11, weight: .medium)).monospacedDigit()
+                .foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 1)
+                .background(.quaternary, in: Capsule()).fixedSize()
+            Spacer(minLength: 0)
+        }
+        .frame(height: 34).padding(.horizontal, 18)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .overlay(alignment: .bottom) { Color(nsColor: .separatorColor).opacity(0.5).frame(height: 0.5) }
+        .help(group.id)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(group.id)　\(group.items.count) 件")
+        .accessibilityAddTraits(.isHeader)
+    }
 }
 
 private struct PRRow: View {
     let pr: PullRequest
     let compact: Bool
     let byUpdate: Bool
+    let grouped: Bool
     let selected: Bool
     let open: () -> Void
     @State private var hovering = false
@@ -114,7 +157,7 @@ private struct PRRow: View {
             content
             .padding(.horizontal, 18)
             .padding(.vertical, compact ? 11 : 10)
-            .frame(maxWidth: .infinity, minHeight: 61, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: grouped ? 44 : 61, alignment: .leading)
             .background {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(hovering ? 0.055 : 0))
@@ -138,24 +181,36 @@ private struct PRRow: View {
         }
     }
 
-    private var description: some View {
+    @ViewBuilder private var description: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(pr.title)
-                .font(.system(size: compact ? 13 : 14, weight: .medium))
-                .foregroundStyle(selected || hovering ? Color.accentColor : .primary)
-                .lineLimit(2).multilineTextAlignment(.leading)
-            HStack(spacing: 6) {
-                Text(pr.repository.split(separator: "/").last.map(String.init) ?? pr.repository)
-                    .lineLimit(1).truncationMode(.middle)
-                Text("#\(String(pr.number))").fixedSize()
-                if pr.isDraft { badge("Draft", .secondary) }
-                if pr.state == "MERGED" { badge("マージ済み", .purple) }
-                else if pr.state == "CLOSED" { badge("Closed", .red) }
-                else if pr.changesRequested { badge("変更依頼", .orange) }
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                if grouped { number }
+                Text(pr.title)
+                    .font(.system(size: compact ? 13 : 14, weight: .medium))
+                    .foregroundStyle(selected || hovering ? Color.accentColor : .primary)
+                    .lineLimit(2).multilineTextAlignment(.leading)
             }
-            .font(.system(size: 12)).foregroundStyle(.secondary)
+            if !grouped || pr.isDraft || pr.state != "OPEN" || pr.changesRequested {
+                HStack(spacing: 6) {
+                    if !grouped {
+                        Text(pr.repository.split(separator: "/").last.map(String.init) ?? pr.repository)
+                            .lineLimit(1).truncationMode(.middle)
+                        number
+                    }
+                    if pr.isDraft { badge("Draft", .secondary) }
+                    if pr.state == "MERGED" { badge("マージ済み", .purple) }
+                    else if pr.state == "CLOSED" { badge("Closed", .red) }
+                    else if pr.changesRequested { badge("変更依頼", .orange) }
+                }
+                .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var number: some View {
+        Text("#\(String(pr.number))").font(.system(size: 12)).monospacedDigit()
+            .foregroundStyle(.secondary).fixedSize()
     }
 
     private func badge(_ text: String, _ color: Color) -> some View {

@@ -1,6 +1,27 @@
 import Carbon.HIToolbox
 import Foundation
 
+/// Carbon can repeat key-down events while a shortcut is held.
+package struct ShortcutPress {
+    package private(set) var held = false
+    package init() {}
+
+    package mutating func update(pressed: Bool) -> Bool {
+        defer { held = pressed }
+        return pressed && !held
+    }
+}
+
+package enum WindowAction {
+    case show, hide
+
+    package static func toggle(visible: Bool, onActiveSpace: Bool, focused: Bool, exposed: Bool) -> Self {
+        guard visible, onActiveSpace else { return .show }
+        // A pinned window can remain exposed after the browser takes focus.
+        return focused || exposed ? .hide : .show
+    }
+}
+
 public struct Shortcut: Equatable, Sendable {
     public let code: UInt32
     public let modifiers: UInt32

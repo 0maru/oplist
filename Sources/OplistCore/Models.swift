@@ -38,11 +38,23 @@ public struct Preferences: Codable, Equatable, Sendable {
     public internal(set) var interval: RefreshInterval = .minute
     public internal(set) var pinned = false
     public internal(set) var showsQuery = false
+    public internal(set) var groupByRepository = false
     public var selected: Preset? { presets.first { $0.id == selectedID } }
 
     public init(presets: [Preset] = Preset.defaults()) {
         self.presets = presets
         self.selectedID = presets.first?.id
+    }
+
+    public init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        presets = try data.decode([Preset].self, forKey: .presets)
+        selectedID = try data.decodeIfPresent(UUID.self, forKey: .selectedID)
+        interval = try data.decodeIfPresent(RefreshInterval.self, forKey: .interval) ?? .minute
+        pinned = try data.decodeIfPresent(Bool.self, forKey: .pinned) ?? false
+        showsQuery = try data.decodeIfPresent(Bool.self, forKey: .showsQuery) ?? false
+        // Preserve presets and the selected search when opening pre-grouping settings.
+        groupByRepository = try data.decodeIfPresent(Bool.self, forKey: .groupByRepository) ?? false
     }
 }
 
@@ -64,6 +76,43 @@ public struct PullRequest: Identifiable, Equatable, Sendable {
     public let isDraft: Bool
     public let state: String
     public let changesRequested: Bool
+}
+
+/// Section order follows the first matching PR. Navigation uses the same row order as the view.
+public struct PRListing: Sendable {
+    public struct Group: Identifiable, Sendable {
+        public let id: String
+        public fileprivate(set) var items: [PullRequest]
+    }
+
+    public let items: [PullRequest]
+    public let groups: [Group]
+
+    public init(_ results: [PullRequest], filter: String, groupByRepository: Bool) {
+        let term = filter.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matches = term.isEmpty ? results : results.filter { row in
+            row.title.localizedCaseInsensitiveContains(term) ||
+            row.repository.localizedCaseInsensitiveContains(term) ||
+            "#\(row.number)".contains(term)
+        }
+        guard groupByRepository else {
+            groups = []
+            items = matches
+            return
+        }
+        var sections = [Group]()
+        var indices = [String: Int]()
+        for row in matches {
+            if let index = indices[row.repository] {
+                sections[index].items.append(row)
+            } else {
+                indices[row.repository] = sections.count
+                sections.append(Group(id: row.repository, items: [row]))
+            }
+        }
+        groups = sections
+        items = sections.flatMap(\.items)
+    }
 }
 
 public struct ResultPage: Sendable {

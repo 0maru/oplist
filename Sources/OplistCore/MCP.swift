@@ -41,6 +41,7 @@ public enum MCP {
         Tool(name: "set_shortcut", description: "Set the global shortcut, for example Ctrl+Option+P, or off.", parameters: ["shortcut"]),
         Tool(name: "set_window_pinned", description: "Keep the Oplist window on top or return to normal.", parameters: ["enabled"]),
         Tool(name: "set_query_visible", description: "Show or hide the selected preset's query in the window.", parameters: ["enabled"]),
+        Tool(name: "set_group_by_repository", description: "Group matching PRs under repository headers or show a flat list.", parameters: ["enabled"]),
         Tool(name: "refresh", description: "Refresh the current preset from GitHub.", parameters: [])
     ]
 
@@ -71,7 +72,7 @@ public enum MCP {
             let version = params["protocolVersion"] as? String ?? ""
             result = ["protocolVersion": supported.contains(version) ? version : supported[0],
                       "capabilities": ["tools": ["listChanged": false]],
-                      "serverInfo": ["name": "oplist", "version": "0.1.0"]]
+                      "serverInfo": ["name": "oplist", "version": "0.2.0"]]
         case "ping": result = [:]
         case "tools/list": result = ["tools": tools.map(\.schema)]
         case "tools/call":
@@ -88,7 +89,7 @@ public enum MCP {
     }
 
     public static func execute(
-        _ call: JSONObject, dashboard: Dashboard, shortcut: Shortcut,
+        _ call: JSONObject, dashboard: Dashboard, shortcut: Shortcut, windowVisible: Bool,
         changeShortcut: (Shortcut) -> String?, busy: Bool = false
     ) -> JSONObject {
         guard let name = call["name"] as? String, let tool = tools.first(where: { $0.name == name }),
@@ -113,6 +114,8 @@ public enum MCP {
                             "selected_name": dashboard.selected?.name as Any? ?? NSNull(),
                             "seconds": dashboard.settings.interval.rawValue, "shortcut": shortcut.rawValue,
                             "pinned": dashboard.settings.pinned, "show_query": dashboard.settings.showsQuery,
+                            "group_by_repository": dashboard.settings.groupByRepository,
+                            "window_visible": windowVisible,
                             "refresh_status": status,
                             "last_success_at": dashboard.result?.timestamp.ISO8601Format() as Any? ?? NSNull(),
                             "result_count": dashboard.result?.items.count as Any? ?? NSNull()])
@@ -137,11 +140,13 @@ public enum MCP {
             guard let text = args["shortcut"] as? String, let key = Shortcut(text) else { return failure("Invalid shortcut") }
             if let error = changeShortcut(key) { return failure(error) }
             return success(["shortcut": key.rawValue])
-        case "set_window_pinned", "set_query_visible":
+        case "set_window_pinned", "set_query_visible", "set_group_by_repository":
             guard let enabled = args["enabled"] as? NSNumber, CFGetTypeID(enabled) == CFBooleanGetTypeID() else {
                 return failure("Expected a boolean")
             }
-            if name == "set_window_pinned" {
+            if name == "set_group_by_repository" {
+                dashboard.setGrouping(enabled.boolValue)
+            } else if name == "set_window_pinned" {
                 if dashboard.settings.pinned != enabled.boolValue { dashboard.togglePin() }
             } else if dashboard.settings.showsQuery != enabled.boolValue { dashboard.toggleQuery() }
             return success(["enabled": enabled.boolValue])

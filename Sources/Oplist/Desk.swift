@@ -16,16 +16,13 @@ final class Desk {
     var openError = false
     @ObservationIgnored weak var window: NSWindow?
 
-    var items: [PullRequest] {
-        let items = dashboard.result?.items ?? []
-        let text = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        if text.isEmpty { return items }
-        return items.filter { row in
-            row.title.localizedCaseInsensitiveContains(text) ||
-            row.repository.localizedCaseInsensitiveContains(text) ||
-            "#\(row.number)".contains(text)
-        }
+    var listing: PRListing {
+        PRListing(dashboard.result?.items ?? [], filter: filter, groupByRepository: dashboard.settings.groupByRepository)
     }
+
+    var items: [PullRequest] { listing.items }
+
+    func toggleGrouping() { dashboard.setGrouping(!dashboard.settings.groupByRepository) }
 
     var selectedRow: String? {
         guard let id = dashboard.selected?.id else { return nil }
@@ -88,13 +85,30 @@ final class Desk {
         NSApp.activate()
         if window.isMiniaturized { window.deminiaturize(nil) }
         window.makeKeyAndOrderFront(nil)
+        window.attachedSheet?.makeKey()
+    }
+
+    func hide() {
+        // Ordering the window out also works when a different app has keyboard focus.
+        if window?.attachedSheet == nil { window?.orderOut(nil) }
+        NSApp.hide(nil)
+    }
+
+    var windowVisible: Bool {
+        guard let window else { return false }
+        return window.isVisible && !NSApp.isHidden && !window.isMiniaturized
     }
 
     func toggleVisibility() {
-        if window?.isKeyWindow == true && !hasModal {
-            NSApp.hide(nil)
-        } else {
-            show()
+        guard let window else { return }
+        let action = WindowAction.toggle(
+            visible: windowVisible, onActiveSpace: window.isOnActiveSpace,
+            focused: window.isKeyWindow || window.attachedSheet?.isKeyWindow == true,
+            exposed: window.occlusionState.contains(.visible)
+        )
+        switch action {
+        case .hide: hide()
+        case .show: show()
         }
     }
 }
