@@ -118,8 +118,8 @@ struct PRList: View {
     }
 }
 
-// Place the CI button above the row button so a click on CI never opens the PR.
-private struct CIAnchor: PreferenceKey {
+// Place both indicators above the row button so a click on either never opens the PR.
+private struct IndicatorAnchor: PreferenceKey {
     static var defaultValue: Anchor<CGRect>? { nil }
 
     static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
@@ -144,8 +144,7 @@ private struct PRRow: View {
             VStack(alignment: .leading, spacing: 6) {
                 description
                 HStack(spacing: 12) {
-                    approvals
-                    checks
+                    indicators
                     Spacer()
                     date
                     arrow
@@ -158,8 +157,7 @@ private struct PRRow: View {
                     RuleBadge(rule: rule).frame(maxWidth: 156, alignment: .trailing)
                         .padding(.leading, 6).layoutPriority(1)
                 }
-                approvals.frame(width: 78)
-                checks
+                indicators
                 date.frame(width: 76, alignment: .trailing)
                 arrow.frame(width: 28, alignment: .trailing)
             }
@@ -202,13 +200,17 @@ private struct PRRow: View {
                 NSPasteboard.general.setString(pr.url.absoluteString, forType: .string)
             }
         }
-        .overlayPreferenceValue(CIAnchor.self) { anchor in
+        .overlayPreferenceValue(IndicatorAnchor.self) { anchor in
             if let anchor {
                 GeometryReader { proxy in
                     let rect = proxy[anchor]
-                    CIIndicator(pr: pr, fetchedAt: fetchedAt, compact: compact)
-                        .frame(width: rect.width, height: rect.height)
-                        .position(x: rect.midX, y: rect.midY)
+                    HStack(spacing: indicatorSpacing) {
+                        ApprovalIndicator(pr: pr, fetchedAt: fetchedAt, compact: compact)
+                            .frame(width: approvalWidth)
+                        CIIndicator(pr: pr, fetchedAt: fetchedAt, compact: compact)
+                    }
+                    .frame(width: rect.width, height: rect.height)
+                    .position(x: rect.midX, y: rect.midY)
                 }
             }
         }
@@ -258,20 +260,12 @@ private struct PRRow: View {
             .background(color.opacity(0.12), in: RoundedRectangle(cornerRadius: 4)).fixedSize()
     }
 
-    private var approvals: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 2) {
-            if compact { Text("承認").font(.caption).padding(.trailing, 2) }
-            Text("\(pr.approvals)").font(.system(size: 14, weight: pr.approvals > 0 ? .semibold : .regular))
-                .monospacedDigit()
-            Text("人").font(.system(size: 11))
-        }
-        .foregroundStyle(pr.approvals == 0 ? Color.secondary : .primary)
-        .accessibilityElement(children: .ignore).accessibilityLabel("承認 \(pr.approvals) 人")
-    }
+    private var approvalWidth: CGFloat { compact ? 70 : 78 }
+    private var indicatorSpacing: CGFloat { compact ? 12 : 0 }
 
-    private var checks: some View {
-        Color.clear.frame(width: compact ? 82 : 76, height: 24)
-            .anchorPreference(key: CIAnchor.self, value: .bounds) { $0 }
+    private var indicators: some View {
+        Color.clear.frame(width: approvalWidth + indicatorSpacing + (compact ? 82 : 76), height: 24)
+            .anchorPreference(key: IndicatorAnchor.self, value: .bounds) { $0 }
             .accessibilityHidden(true)
     }
 

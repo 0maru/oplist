@@ -5,40 +5,20 @@ struct CIIndicator: View {
     let pr: PullRequest
     let fetchedAt: Date?
     let compact: Bool
-    @State private var popup = CIPopover()
 
     var body: some View {
-        Button {
-            popup.pin()
-        } label: {
+        IndicatorButton {
             HStack(spacing: 4) {
                 if compact { Text("CI").foregroundStyle(.secondary) }
                 Image(systemName: pr.checks.symbol).foregroundStyle(pr.checks.color).font(.system(size: 13))
                 Text(pr.checks.title).foregroundStyle(pr.checks == .failed || pr.checks == .error ? Color.red : .primary)
             }
             .font(.system(size: 12))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color.primary.opacity(popup.overIndicator || popup.isPresented ? 0.08 : 0),
-                        in: RoundedRectangle(cornerRadius: 6))
-            .contentShape(Rectangle())
+        } details: {
+            CIDetails(report: pr.ci, checksURL: pr.checksURL, fetchedAt: fetchedAt)
         }
-        .buttonStyle(.plain).focusable(false)
         .accessibilityLabel("CI \(pr.checks.title)")
         .accessibilityHint("チェックの詳細を表示")
-        .onHover { popup.overIndicator = $0 }
-        .task(id: popup.pending) {
-            guard let transition = popup.pending else { return }
-            do { try await Task.sleep(for: transition.delay) }
-            catch { return }
-            popup.apply(transition)
-        }
-        .popover(isPresented: $popup.isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            CIDetails(report: pr.ci, checksURL: pr.checksURL, fetchedAt: fetchedAt)
-                .contentShape(Rectangle())
-                .onHover { popup.overDetails = $0 }
-                .onExitCommand { popup.isPresented = false }
-        }
-        .onDisappear { popup.isPresented = false }
     }
 }
 
@@ -48,49 +28,21 @@ struct CIDetails: View {
     let fetchedAt: Date?
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: report.status.symbol).foregroundStyle(report.status.color)
-                Text("CI  \(report.status.title)").fontWeight(.semibold)
-                if report.totalCount > 0 {
-                    Text(report.totalCount > report.checks.count
-                         ? "\(report.checks.count) / \(report.totalCount) 件を表示" : "全\(report.totalCount)件")
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                }
-                Spacer()
-                if let fetchedAt {
-                    let dateStyle: Date.FormatStyle.DateStyle = Calendar.current.isDateInToday(fetchedAt) ? .omitted : .numeric
-                    Text("\(fetchedAt.formatted(date: dateStyle, time: .standard)) 取得")
-                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
-                        .help(fetchedAt.formatted())
-                }
+        IndicatorPanel(fetchedAt: fetchedAt, linkTitle: "GitHubですべてのチェックを見る", destination: checksURL) {
+            Image(systemName: report.status.symbol).foregroundStyle(report.status.color)
+            Text("CI  \(report.status.title)").fontWeight(.semibold)
+            if report.totalCount > 0 {
+                Text(report.totalCount > report.checks.count
+                     ? "\(report.checks.count) / \(report.totalCount) 件を表示" : "全\(report.totalCount)件")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
             }
-            .padding(.horizontal, 16).padding(.vertical, 12)
-            Divider()
+        } content: {
             if report.checks.isEmpty {
                 Text(report.status == .none ? "このPRにチェックはありません" : "チェックの内訳はGitHubで確認してください")
                     .foregroundStyle(.secondary).padding(.vertical, 18)
             } else {
-                ViewThatFits(in: .vertical) {
-                    rows.fixedSize(horizontal: false, vertical: true)
-                    ScrollView { rows }
-                }
-                .frame(maxHeight: 310)
+                rows
             }
-            Divider()
-            HStack {
-                Text("⌘R で更新").foregroundStyle(.secondary)
-                Spacer()
-                Link(destination: checksURL) {
-                    HStack(spacing: 4) {
-                        Text("GitHubですべてのチェックを見る")
-                        Image(systemName: "arrow.up.right")
-                    }
-                }
-                .buttonStyle(.plain).foregroundStyle(.tint)
-                .help(checksURL.absoluteString)
-            }
-            .font(.system(size: 12)).padding(.horizontal, 16).padding(.vertical, 11)
         }
         .frame(width: 400)
     }

@@ -51,7 +51,7 @@ public struct GitHub: PRSearching {
                   pageInfo { hasNextPage endCursor }
                 }
                 latestOpinionatedReviews(first: 100) {
-                  nodes { state }
+                  nodes { state author { login } submittedAt url }
                   pageInfo { hasNextPage endCursor }
                 }
                 statusCheckRollup {
@@ -92,7 +92,7 @@ public struct GitHub: PRSearching {
           node(id: $id) {
             ... on PullRequest {
               latestOpinionatedReviews(first: 100, after: $cursor) {
-                nodes { state }
+                nodes { state author { login } submittedAt url }
                 pageInfo { hasNextPage endCursor }
               }
             }
@@ -152,7 +152,7 @@ public struct GitHub: PRSearching {
         }
         // The API returns the latest decisive review for each reviewer, not every review event.
         var reviews = node.latestOpinionatedReviews
-        var approved = reviews.approved
+        var approvers = reviews.approvals(for: node.url)
         var cursors = Set<String>()
         while reviews.pageInfo.hasNextPage {
             try Task.checkCancellation()
@@ -164,11 +164,11 @@ public struct GitHub: PRSearching {
                 throw GitHubFailure.invalidData
             }
             reviews = next
-            approved += next.approved
+            approvers += next.approvals(for: node.url)
         }
         return PullRequest(
             id: node.id, title: node.title, repository: node.repository.nameWithOwner,
-            number: node.number, url: node.url, labels: try await labels(for: node), approvals: approved,
+            number: node.number, url: node.url, labels: try await labels(for: node), approvers: approvers,
             ci: node.statusCheckRollup ?? CIReport(status: .none),
             createdAt: node.createdAt, updatedAt: node.updatedAt,
             isDraft: node.isDraft, state: node.state, changesRequested: node.reviewDecision == "CHANGES_REQUESTED"
@@ -223,10 +223,27 @@ private enum SearchNode: Decodable {
 }
 
 private struct Reviews: Decodable {
-    struct Entry: Decodable { let state: String }
-    let nodes: [Entry]
+    struct Entry: Decodable {
+        struct Author: Decodable { let login: String }
+        let state: String
+        let author: Author?
+        let submittedAt: Date?
+        let url: String?
+    }
+    let nodes: [Entry?]
     let pageInfo: PageInfo
-    var approved: Int { nodes.filter { $0.state == "APPROVED" }.count }
+
+    func approvals(for pullRequest: URL) -> [Approval] {
+        nodes.compactMap { entry in
+            guard let entry, entry.state == "APPROVED" else { return nil }
+            let login = entry.author?.login.trimmingCharacters(in: .whitespacesAndNewlines)
+            let url = entry.url.flatMap { value in
+                value.hasPrefix(pullRequest.absoluteString + "#pullrequestreview-") ? URL(string: value) : nil
+            }
+            // A deleted account can still have an approval on the PR.
+            return Approval(login: login == "" ? nil : login, submittedAt: entry.submittedAt, url: url)
+        }
+    }
 }
 
 private struct Labels: Decodable {

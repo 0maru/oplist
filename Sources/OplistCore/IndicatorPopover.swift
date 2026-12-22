@@ -1,4 +1,4 @@
-package struct CIPopover {
+package struct IndicatorPopover {
     package enum Transition {
         case show, hide
 

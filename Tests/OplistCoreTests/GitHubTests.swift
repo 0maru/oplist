@@ -12,14 +12,15 @@ func literalData() {
 
 private func fixture(_ id: String, moreReviews: Bool = false, checks: String = "SUCCESS",
                      labels: String = #"{"nodes":[],"pageInfo":{"hasNextPage":false}}"#,
-                     contexts: String = "null") -> String {
+                     contexts: String = "null",
+                     reviews: String = #"[{"state":"APPROVED","author":{"login":"first-reviewer"}},{"state":"DISMISSED"},{"state":"CHANGES_REQUESTED"}]"#) -> String {
     """
     {"__typename":"PullRequest","id":"\(id)","number":7,"title":"PR \(id)","state":"OPEN",
      "url":"https://github.com/demo/\(id)/pull/7","repository":{"nameWithOwner":"demo/\(id)"},
      "createdAt":"2026-12-22T07:00:00Z","updatedAt":"2026-12-22T07:30:00Z","isDraft":false,
      "labels":\(labels),
      "latestOpinionatedReviews":{"pageInfo":{"hasNextPage":\(moreReviews),"endCursor":"r"},
-       "nodes":[{"state":"APPROVED"},{"state":"DISMISSED"},{"state":"CHANGES_REQUESTED"}]},
+       "nodes":\(reviews)},
      "statusCheckRollup":{"state":"\(checks)","contexts":\(contexts)}}
     """
 }
@@ -33,10 +34,15 @@ private func page(_ nodes: [String], more: Bool) -> Data {
 
 @Test("Keep GitHub order, skip issues, remove duplicate node IDs, and count additional review pages")
 func pagination() async throws {
-    let service = GitHub { _, args in
+    let service = GitHub { document, args in
+        #expect(document.contains("state author { login } submittedAt url"))
         if args["id"] == "z" {
             #expect(args["cursor"] == "r")
-            return Data(#"{"data":{"node":{"latestOpinionatedReviews":{"pageInfo":{"hasNextPage":false},"nodes":[{"state":"APPROVED"}]}}}}"#.utf8)
+            return Data("""
+            {"data":{"node":{"latestOpinionatedReviews":{"pageInfo":{"hasNextPage":false},
+              "nodes":[{"state":"APPROVED","author":{"login":"second-reviewer"},
+                        "url":"https://github.com/demo/z/pull/7#pullrequestreview-42"}]}}}}
+            """.utf8)
         }
         #expect(args["q"] == Preset.baseQuery)
         if args["cursor"] == "second" {
@@ -47,8 +53,48 @@ func pagination() async throws {
     let result = try await service.search(Preset.baseQuery)
     #expect(result.items.map(\.id) == ["z", "a"])
     #expect(result.items.map(\.approvals) == [2, 1])
+    #expect(result.items.first?.approvers.map(\.login) == ["first-reviewer", "second-reviewer"])
+    #expect(result.items.first?.approvers.last?.url?.fragment == "pullrequestreview-42")
     #expect(result.items.map(\.checks) == [.success, .failed])
     #expect(!result.limited)
+}
+
+@Test("Approval counts and details use the same decisive reviews from the list request")
+func approvers() async throws {
+    let reviews = """
+    [{"state":"APPROVED","author":{"login":"reviewer-a"},"submittedAt":"2026-12-22T07:20:00Z",
+      "url":"https://github.com/demo/web/pull/7#pullrequestreview-15"},
+     {"state":"CHANGES_REQUESTED","author":{"login":"reviewer-b"}},
+     {"state":"DISMISSED","author":{"login":"reviewer-c"}},
+     {"state":"COMMENTED","author":{"login":"reviewer-d"}},null,
+     {"state":"APPROVED","author":{"login":"reviewer-e"}}]
+    """
+    let service = GitHub { _, args in
+        #expect(args == ["q": Preset.baseQuery])
+        return page([fixture("web", reviews: reviews), fixture("empty", reviews: "[]")], more: false)
+    }
+    let result = try await service.search(Preset.baseQuery)
+    #expect(result.items.map(\.approvals) == [2, 0])
+    let pr = try #require(result.items.first)
+    #expect(pr.approvers.map(\.login) == ["reviewer-a", "reviewer-e"])
+    #expect(pr.approvers.first?.submittedAt?.ISO8601Format() == "2026-12-22T07:20:00Z")
+    #expect(pr.approvers.first?.url?.absoluteString == pr.url.absoluteString + "#pullrequestreview-15")
+    #expect(result.items.last?.approvers.isEmpty == true)
+}
+
+@Test("Keep anonymous approvals in the count and link only to reviews of the same pull request")
+func unavailableApprovers() async throws {
+    let reviews = """
+    [{"state":"APPROVED","author":null,"url":"https://github.com/demo/web/pull/70#pullrequestreview-1"},
+     {"state":"APPROVED","author":{"login":"  "},"url":"https://example.org/demo/web/pull/7#pullrequestreview-2"},
+     {"state":"APPROVED","author":{"login":"build-bot"},"url":"custom:open"}]
+    """
+    let service = GitHub { _, _ in page([fixture("web", reviews: reviews)], more: false) }
+    let result = try await service.search(Preset.baseQuery)
+    let pr = try #require(result.items.first)
+    #expect(pr.approvals == 3)
+    #expect(pr.approvers.map(\.login) == [nil, nil, "build-bot"])
+    #expect(pr.approvers.allSatisfy { $0.url == nil })
 }
 
 @Test("Load label names and colors with the PRs, including empty and unavailable labels")
@@ -208,7 +254,9 @@ func liveSearch() async throws {
         let results = try await client.search(preset.query)
         let labeled = results.items.filter { !$0.labels.isEmpty }
         let checks = results.items.flatMap(\.ci.checks)
-        print("Oplist live \(preset.name) \(results.items.count) results, \(labeled.count) with labels, \(checks.count) checks")
+        let approvers = results.items.flatMap(\.approvers)
+        print("Oplist live \(preset.name) \(results.items.count) results, \(labeled.count) with labels, \(checks.count) checks, \(approvers.count) approvals")
+        #expect(approvers.allSatisfy { $0.login != "" && ($0.url == nil || $0.url?.host == "github.com") })
         #expect(checks.allSatisfy { !$0.name.isEmpty && ($0.url == nil || $0.url?.scheme == "https") })
         #expect(labeled.allSatisfy { pr in pr.labels.allSatisfy { !$0.name.isEmpty && $0.color.count == 6 } })
         #expect(results.items.allSatisfy { $0.state == "OPEN" })

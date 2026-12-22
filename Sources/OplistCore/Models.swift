@@ -71,6 +71,12 @@ public struct PRLabel: Decodable, Identifiable, Equatable, Sendable {
     public let color: String
 }
 
+public struct Approval: Equatable, Sendable {
+    public let login: String?
+    public let submittedAt: Date?
+    public let url: URL?
+}
+
 public struct PullRequest: Identifiable, Equatable, Sendable {
     public let id: String
     public let title: String
@@ -78,7 +84,8 @@ public struct PullRequest: Identifiable, Equatable, Sendable {
     public let number: Int
     public let url: URL
     public let labels: [PRLabel]
-    public let approvals: Int
+    public let approvers: [Approval]
+    public var approvals: Int { approvers.count }
     public let ci: CIReport
     public var checks: CIStatus { ci.status }
     public var checksURL: URL { url.appendingPathComponent("checks") }

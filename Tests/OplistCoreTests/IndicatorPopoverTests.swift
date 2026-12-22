@@ -1,9 +1,9 @@
 import Testing
 @testable import OplistCore
 
-@Test("Passing over a CI cell briefly does not open the popover")
+@Test("Passing over an approval or CI cell briefly does not open the popover")
 func briefHover() {
-    var popup = CIPopover()
+    var popup = IndicatorPopover()
     popup.overIndicator = true
     #expect(popup.pending == .show)
     #expect(!popup.isPresented)
@@ -13,9 +13,9 @@ func briefHover() {
     #expect(!popup.isPresented)
 }
 
-@Test("Hover opens CI details and lets the pointer travel to a log link before closing")
+@Test("Hover opens details and lets the pointer travel to a review or log link before closing")
 func hoverDetails() {
-    var popup = CIPopover()
+    var popup = IndicatorPopover()
     popup.overIndicator = true
     popup.apply(.show)
     #expect(popup.isPresented)
@@ -32,9 +32,9 @@ func hoverDetails() {
     #expect(!popup.isPresented)
 }
 
-@Test("Clicking pins CI immediately and dismissal cancels any pending hover")
+@Test("Clicking pins details immediately and dismissal cancels any pending hover")
 func clickDetails() {
-    var popup = CIPopover()
+    var popup = IndicatorPopover()
     popup.overIndicator = true
     popup.pin()
     #expect(popup.isPresented)
