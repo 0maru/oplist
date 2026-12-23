@@ -244,7 +244,7 @@ struct DashboardView: View {
     }
 
     private func footer(compact: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: compact ? 4 : 8) {
             if model.loading {
                 ProgressView().controlSize(.small)
                 Text("更新中…")
@@ -280,6 +280,14 @@ struct DashboardView: View {
                     .padding(.vertical, 2).background(.quaternary, in: RoundedRectangle(cornerRadius: 5))
                     .help("ウィンドウの呼び出しキーを変更")
             }
+            refreshControls
+        }
+        .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, compact ? 12 : 16)
+        .frame(height: 38).background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    private var refreshControls: some View {
+        HStack(spacing: 0) {
             Menu {
                 Picker("自動更新", selection: Binding(get: { model.settings.interval }, set: { model.setInterval($0) })) {
                     ForEach(RefreshInterval.allCases, id: \.rawValue) { value in Text(value.label).tag(value) }
@@ -287,17 +295,28 @@ struct DashboardView: View {
                 Divider()
                 Button("設定…") { desk.showingSettings = true }
             } label: {
-                HStack(spacing: 4) {
-                    Text("自動更新　\(model.settings.interval.label)")
-                    Image(systemName: "chevron.down").font(.system(size: 9))
-                }.fixedSize().frame(height: 26).contentShape(Rectangle())
+                HStack(spacing: 6) {
+                    Text("自動更新")
+                    Text(model.settings.interval.label).monospacedDigit()
+                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
+                }
+                .padding(.horizontal, 10).frame(maxHeight: .infinity).contentShape(Rectangle())
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            iconButton("arrow.clockwise", "今すぐ更新　⌘R", active: false, model.refresh)
-                .disabled(model.loading || model.selected == nil)
+            .modifier(RefreshFeedback(inset: 2))
+            .help("自動更新の間隔を変更")
+            .accessibilityLabel("自動更新").accessibilityValue(model.settings.interval.label)
+
+            Button(action: model.refresh) {
+                Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .medium))
+                    .frame(width: 44).frame(maxHeight: .infinity).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .modifier(RefreshFeedback(inset: 6))
+            .help("今すぐ更新　⌘R").accessibilityLabel("今すぐ更新　⌘R")
+            .disabled(model.loading || model.selected == nil)
         }
-        .font(.system(size: 12)).foregroundStyle(.secondary).padding(.leading, 16).padding(.trailing, 10)
-        .frame(height: 38).background(Color(nsColor: .windowBackgroundColor))
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     private func empty(_ message: String, _ icon: String, _ label: String, _ action: @escaping () -> Void) -> some View {
@@ -323,6 +342,26 @@ struct DashboardView: View {
                 .foregroundStyle(active ? Color.accentColor : Color.secondary)
                 .frame(width: 28, height: 28).contentShape(Rectangle())
         }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+    }
+}
+
+private struct RefreshFeedback: ViewModifier {
+    @Environment(\.isEnabled) private var isEnabled
+    @State private var hovering = false
+    let inset: CGFloat
+
+    func body(content: Content) -> some View {
+        let highlighted = isEnabled && hovering
+        content
+            .foregroundStyle(highlighted ? Color.accentColor : .secondary)
+            .background {
+                // Inset the highlight without shrinking the full-height hit area.
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Color.accentColor.opacity(highlighted ? 0.13 : 0))
+                    .padding(.horizontal, inset).padding(.vertical, 4)
+            }
+            .pointerStyle(isEnabled ? .link : nil)
+            .onHover { hovering = $0 }
     }
 }
 
