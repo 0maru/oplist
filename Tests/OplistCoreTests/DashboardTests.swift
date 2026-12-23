@@ -11,8 +11,8 @@ private actor Responses: PRSearching {
         return try await withCheckedThrowingContinuation { waiting.append($0) }
     }
 
-    func complete(_ index: Int = 0, limited: Bool = false) {
-        waiting.remove(at: index).resume(returning: ResultPage(items: [], limited: limited))
+    func complete(_ index: Int = 0, limited: Bool = false, items: [PullRequest] = []) {
+        waiting.remove(at: index).resume(returning: ResultPage(items: items, limited: limited))
     }
 
     func fail() {
@@ -54,8 +54,13 @@ func persistence() async throws {
         let model = Dashboard(defaults: store)
         let original = try #require(model.selected)
         #expect(original.query == "is:pr author:@me state:open archived:false sort:created-desc")
-        #expect(model.settings.presets.allSatisfy { $0.query.hasPrefix(Preset.baseQuery) })
-        #expect(model.settings.presets.count == 5)
+        #expect(model.settings.presets.prefix(5).allSatisfy { $0.query.hasPrefix(Preset.baseQuery) })
+        #expect(model.settings.presets.count == 8)
+        #expect(model.settings.presets.suffix(3).map(\.query) == [
+            "is:pr state:open archived:false user-review-requested:@me sort:updated-desc",
+            "is:pr state:open archived:false review-requested:@me sort:updated-desc",
+            Preset.baseQuery + " review:changes_requested"
+        ])
         #expect(model.settings.interval == .minute)
         model.remember("first", for: original)
         let added = Preset(name: " My work ", query: "  repo:owner/repo is:pr  ")
@@ -79,7 +84,7 @@ func persistence() async throws {
         #expect(restored.save(changed))
         restored.remember("stale", for: trimmed)
         #expect(restored.anchor(for: added.id) == nil)
-        #expect(restored.settings.presets.count == 6)
+        #expect(restored.settings.presets.count == Preset.defaults().count + 1)
         restored.delete(added.id)
         #expect(restored.selected != nil && restored.selected != changed)
         for preset in restored.settings.presets { restored.delete(preset.id) }
@@ -98,7 +103,7 @@ func validation() async throws {
         for preset in [Preset(name: " ", query: "is:pr"), Preset(name: "draft", query: "is:pr"), Preset(name: "x", query: "\n")] {
             #expect(!model.save(preset))
         }
-        #expect(model.settings.presets.count == 5)
+        #expect(model.settings.presets.count == Preset.defaults().count)
     }
 }
 
@@ -109,11 +114,13 @@ func groupingMigration() async throws {
         var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(Preferences(presets: [preset]))) as? JSONObject)
         old.removeValue(forKey: "groupByRepository")
         old.removeValue(forKey: "labelRules")
+        old.removeValue(forKey: "addedReviewPresets")
         old["interval"] = 300
         old["pinned"] = true
         store.set(try JSONSerialization.data(withJSONObject: old), forKey: "dashboard.settings.v1")
         let model = Dashboard(defaults: store)
         #expect(model.selected == preset)
+        #expect(model.settings.presets.dropFirst().map(\.query) == Preset.reviewPresets().map(\.query))
         #expect(model.settings.interval == .fiveMinutes)
         #expect(model.settings.pinned)
         #expect(!model.settings.groupByRepository)
@@ -131,6 +138,170 @@ func groupingMigration() async throws {
         #expect(restored.anchor(for: preset.id) == nil)
         restored.setGrouping(true)
         #expect(restored.anchor(for: preset.id) == nil)
+    }
+}
+
+@MainActor @Test("Upgrade appends only missing review presets once and respects subsequent edits and deletions")
+func reviewPresets() async throws {
+    try await withStorage { store in
+        let custom = Preset(name: "Custom", query: "is:pr repo:demo/one")
+        let existing = Preset(name: "Inbox", query: "state:open  archived:false USER-REVIEW-REQUESTED:@me is:pr sort:updated-desc")
+        let collision = Preset(name: "変更依頼あり", query: "is:pr repo:demo/two")
+        var original = Preferences(presets: [custom, existing, collision])
+        original.selectedID = existing.id
+        original.interval = .off
+        original.groupByRepository = true
+        original.labelRules = [LabelRule(label: "urgent", text: "Review", color: .orange)]
+        var old = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(original)) as? JSONObject)
+        old.removeValue(forKey: "addedReviewPresets")
+        store.set(try JSONSerialization.data(withJSONObject: old), forKey: "dashboard.settings.v1")
+        let model = Dashboard(defaults: store)
+        let extra = try #require(model.settings.presets.last)
+        #expect(extra.query == Preset.reviewPresets()[1].query)
+        original.presets.append(extra)
+        #expect(model.settings == original)
+        let next = Dashboard(defaults: store)
+        #expect(next.settings == model.settings)
+        next.delete(extra.id)
+        next.delete(existing.id)
+        #expect(Dashboard(defaults: store).settings.presets == [custom, collision])
+    }
+}
+
+private func samplePR(
+    _ id: String, approvals: [String] = [], requests: [String]? = [], comments: Int? = 0,
+    ci: CIStatus = .pending, draft: Bool = false, changesRequested: Bool = false, state: String = "OPEN"
+) -> PullRequest {
+    let url = URL(string: "https://github.com/demo/project/pull/123")!
+    return PullRequest(
+        id: id, title: "Example subject", repository: "demo/project", number: 123, url: url, labels: [],
+        approvers: approvals.map { Approval(login: $0, submittedAt: nil, url: nil) },
+        reviewRequests: requests.map { names in
+            ReviewRequests(reviewers: names.map { .init(name: $0, kind: .user, previouslyApproved: false) },
+                           totalCount: names.count)
+        },
+        commentCount: comments, ci: CIReport(status: ci), createdAt: Date(), updatedAt: Date(),
+        isDraft: draft, state: state, changesRequested: changesRequested
+    )
+}
+
+@MainActor @Test("Changes survive polls, failures and restarts until each visible row is acknowledged")
+func trackChanges() async throws {
+    try await withStorage { store in
+        let service = Responses()
+        @MainActor func load(_ model: Dashboard, _ rows: [PullRequest]) async throws {
+            let count = await service.calls.count
+            model.refresh()
+            try await eventually { await service.calls.count == count + 1 }
+            await service.complete(items: rows)
+            try await eventually { !model.loading }
+        }
+        let model = Dashboard(defaults: store, github: service)
+        let preset = try #require(model.selected)
+        let first = samplePR("one", requests: ["sample-reviewer"], comments: 2, draft: true)
+        let next = samplePR("one", approvals: ["sample-reviewer"], comments: 3, ci: .failed, changesRequested: true)
+        let extra = samplePR("two")
+        try await load(model, [first])
+        #expect(model.changes.isEmpty)
+        try await load(model, [next, extra])
+        let changes: [PRChange] = [.approvals(0, 1), .requests(1, 0), .changesRequested(true),
+                                   .checks(.pending, .failed), .comments(2, 3), .draft(false)]
+        #expect(model.changes == ["one": changes, "two": [.added]])
+        try await load(model, [extra, next])
+        model.refresh()
+        try await eventually { await service.calls.count == 4 }
+        await service.fail()
+        try await eventually { model.error != nil }
+        #expect(model.changes == ["one": changes, "two": [.added]])
+
+        let resumed = Dashboard(defaults: store, github: service)
+        try await load(resumed, [extra, next])
+        #expect(resumed.changes == model.changes)
+        resumed.markRead([first], in: preset.id)
+        resumed.markRead([next], in: UUID())
+        #expect(resumed.changes == model.changes)
+        resumed.markRead([next], in: preset.id)
+        #expect(resumed.changes == ["two": [.added]])
+        let data = try #require(store.data(forKey: ChangeHistory.key(for: preset.id)))
+        for value in ["sample-reviewer", "Example subject", "demo/project", "https://github.com"] {
+            #expect(data.range(of: Data(value.utf8)) == nil)
+        }
+        let reopened = Dashboard(defaults: store, github: service)
+        try await load(reopened, [next, samplePR("two", ci: .success)])
+        #expect(reopened.changes == ["two": [.added, .checks(.pending, .success)]])
+        try await load(reopened, [first, extra])
+        reopened.markRead([first, extra], in: preset.id)
+        #expect(reopened.changes.isEmpty)
+        try await load(reopened, [first, extra])
+        #expect(reopened.changes.isEmpty)
+    }
+}
+
+@MainActor @Test("Separate histories start on successful searches, reset on query changes and clear on deletion")
+func historyScope() async throws {
+    try await withStorage { store in
+        let service = Responses()
+        let model = Dashboard(defaults: store, github: service)
+        var preset = try #require(model.selected)
+        let key = ChangeHistory.key(for: preset.id)
+        let other = model.settings.presets[1]
+        let row = samplePR("pr")
+        @MainActor func load(_ rows: [PullRequest]) async throws {
+            let count = await service.calls.count
+            model.refresh()
+            try await eventually { await service.calls.count == count + 1 }
+            await service.complete(items: rows)
+            try await eventually { !model.loading }
+        }
+        model.refresh()
+        try await eventually { await service.calls.count == 1 }
+        await service.fail()
+        try await eventually { !model.loading }
+        #expect(store.data(forKey: key) == nil)
+        try await load([])
+        try await load([row])
+        #expect(model.changes == ["pr": [.added]])
+        model.choose(other.id)
+        try await load([row])
+        #expect(model.changes.isEmpty)
+        model.choose(preset.id)
+        preset.name = "Renamed"
+        #expect(model.save(preset))
+        #expect(model.changes == ["pr": [.added]])
+        preset.query += " draft:false"
+        #expect(model.save(preset))
+        #expect(model.changes.isEmpty)
+        #expect(store.data(forKey: key) == nil)
+        try await load([row])
+        #expect(model.changes.isEmpty)
+        #expect(store.data(forKey: key) != nil)
+        model.delete(preset.id)
+        #expect(store.data(forKey: key) == nil)
+        #expect(store.data(forKey: ChangeHistory.key(for: other.id)) != nil)
+    }
+}
+
+@MainActor @Test("Ignore timing, order and missing counts but track reviewer substitutions and net changes")
+func comparison() async throws {
+    try await withStorage { store in
+        var history = ChangeHistory(for: UUID(), defaults: store)
+        history.update([samplePR("one", approvals: ["alpha", "beta"], requests: nil, comments: nil)])
+        history.update([samplePR("one", approvals: ["BETA", "alpha"], requests: ["one", "two"], comments: 3)])
+        #expect(history.changes.isEmpty)
+        history.update([samplePR("one", approvals: ["beta", "alpha"], requests: ["two", "one"], comments: 3)])
+        #expect(history.changes.isEmpty)
+        history.update([samplePR("one", approvals: ["beta", "alpha"], requests: nil, comments: nil)])
+        #expect(history.changes.isEmpty)
+        history.update([samplePR("one", approvals: ["gamma", "alpha"], requests: ["one", "three"],
+                                 comments: 4, state: "CLOSED")])
+        #expect(history.changes["one"] == [.approvals(2, 2), .requests(2, 2), .comments(3, 4), .state("OPEN", "CLOSED")])
+        history.update([samplePR("one", approvals: ["beta", "alpha"], requests: ["one", "two"], comments: 5)])
+        #expect(history.changes["one"] == [.comments(3, 5)])
+        history.update([samplePR("one", approvals: ["beta", "alpha"], requests: ["one", "two"], comments: 3)])
+        #expect(history.changes.isEmpty)
+        history.update([])
+        history.update([samplePR("one")])
+        #expect(history.changes["one"] == [.added])
     }
 }
 
@@ -190,7 +361,7 @@ func repositoryListing() {
     func row(_ repo: String, _ number: Int, _ title: String) -> PullRequest {
         let url = URL(string: "https://github.com/\(repo)/pull/\(number)")!
         return PullRequest(id: url.absoluteString, title: title, repository: repo, number: number, url: url,
-                           labels: [], approvers: [], reviewRequests: nil, ci: CIReport(status: .success),
+                           labels: [], approvers: [], reviewRequests: nil, commentCount: nil, ci: CIReport(status: .success),
                            createdAt: Date(), updatedAt: Date(),
                            isDraft: false, state: "OPEN", changesRequested: false)
     }

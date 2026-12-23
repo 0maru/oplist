@@ -19,7 +19,7 @@ private func fixture(_ id: String, moreReviews: Bool = false, checks: String = "
     {"__typename":"PullRequest","id":"\(id)","number":7,"title":"PR \(id)","state":"OPEN",
      "url":"https://github.com/demo/\(id)/pull/7","repository":{"nameWithOwner":"demo/\(id)"},
      "createdAt":"2026-12-22T07:00:00Z","updatedAt":"2026-12-22T07:30:00Z","isDraft":false,
-     "labels":\(labels),
+     "labels":\(labels),"totalCommentsCount":4,
      "reviewRequests":\(requests),
      "latestOpinionatedReviews":{"pageInfo":{"hasNextPage":\(moreReviews),"endCursor":"r"},
        "nodes":\(reviews)},
@@ -47,6 +47,7 @@ func pagination() async throws {
             """.utf8)
         }
         #expect(args["q"] == Preset.baseQuery)
+        #expect(document.contains("totalCommentsCount"))
         if args["cursor"] == "second" {
             return page([fixture("z"), fixture("a", checks: "FAILURE")], more: false)
         }
@@ -56,6 +57,7 @@ func pagination() async throws {
     let result = try await service.search(Preset.baseQuery)
     #expect(result.items.map(\.id) == ["z", "a"])
     #expect(result.items.map(\.approvals) == [2, 1])
+    #expect(result.items.map(\.commentCount) == [4, 4])
     #expect(result.items.first?.approvers.map(\.login) == ["first-reviewer", "second-reviewer"])
     #expect(result.items.first?.approvers.last?.url?.fragment == "pullrequestreview-42")
     #expect(result.items.first?.reviewRequests?.reviewers.first?.previouslyApproved == true)
@@ -318,7 +320,9 @@ func liveSearch() async throws {
         #expect(labeled.allSatisfy { pr in pr.labels.allSatisfy { !$0.name.isEmpty && $0.color.count == 6 } })
         #expect(results.items.allSatisfy { $0.state == "OPEN" })
         #expect(results.items.allSatisfy { $0.url.host == "github.com" })
-        #expect(zip(results.items, results.items.dropFirst()).allSatisfy { $0.createdAt >= $1.createdAt })
+        let order = preset.query.contains("sort:updated-desc") ? \PullRequest.updatedAt : \PullRequest.createdAt
+        let dates = results.items.map { $0[keyPath: order] }
+        #expect(zip(dates, dates.dropFirst()).allSatisfy { $0 >= $1 })
         if preset.query.hasSuffix("draft:false") {
             #expect(results.items.allSatisfy { !$0.isDraft })
         }

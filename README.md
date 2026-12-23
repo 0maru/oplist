@@ -24,6 +24,16 @@ is:pr author:@me state:open archived:false sort:created-desc
 
 Oplist sends the query to GitHub unchanged. It keeps the result order, skips issues, and follows pagination up to the first 1,000 search results. Include `is:pr` to avoid spending that limit on issues.
 
+The first five presets cover your own PRs. Three additional [review searches](https://docs.github.com/en/search-github/searching-on-github/searching-issues-and-pull-requests#search-by-pull-request-review-status-and-reviewer) are available by default.
+
+| Preset | What it shows |
+| --- | --- |
+| レビュー依頼（自分宛て） | Open PRs awaiting your direct review, most recently updated first |
+| レビュー依頼（チーム含む） | Open PRs awaiting review from you or one of your teams, most recently updated first |
+| 変更依頼あり | Your open PRs with requested changes, newest first |
+
+On upgrade, Oplist appends these presets once, preserving the current selection and skipping matching names or queries. Edit or delete them like any other preset, in the app or via MCP. Deleted presets stay deleted.
+
 Click **リポジトリ別** or press ⌘G to group PRs by repository. Each header shows the owner, repository name, and number of matching PRs. Repositories appear in the order of their first match. PRs within each repository keep their GitHub order. Filtering updates the counts and hides empty groups. Oplist remembers the layout and saves a separate scroll position for each layout in each preset.
 
 - **Labels** appear below the PR title in both layouts. Each badge uses the label color from GitHub. Badges wrap on narrow windows. Hover over the row to read the full names.
@@ -36,6 +46,14 @@ The **レビュー依頼中** section in the Approve panel lists outstanding Git
 Approval, review request, and CI details load with the list. Hovering and clicking either indicator make no API requests. Press ⌘R for a fresh snapshot or Esc to close the panel.
 
 Only the selected preset refreshes automatically. Use the bottom menu to turn polling off or set it to 1, 3, 5, or 15 minutes. The default is one minute after each request finishes. A failed refresh leaves the last successful results visible with an error message. The pin keeps the window above other windows.
+
+### Changes since your last check
+
+The first successful search sets a baseline for that preset. A blue dot marks a PR that joined the results or differs from its last acknowledged state. Hover over the dot for details, or click to keep the panel open. Click the blue count at the bottom to show only changed PRs. Click again to return to the full list.
+
+Oplist compares approvals, outstanding review requests, requested changes, CI status, total comment count, draft status, and PR state. These values come from the list request. A change that reverts leaves no difference. Edits that keep the same comment count do not trigger a dot.
+
+Open a PR from the list or choose **確認済みにする** in the panel or row menu to acknowledge it. **… → 表示中の変更をすべて確認済みにする** acknowledges the current filtered results. Hovering, refreshing, hiding the window and restarting the app preserve unacknowledged differences. Each preset tracks its own results. Changing its query resets its baseline. A PR that leaves the results and later returns counts as newly listed.
 
 ## Inspect CI
 
@@ -108,7 +126,9 @@ The client launches a [stdio MCP server](https://modelcontextprotocol.io/specifi
 
 ## Data and privacy
 
-GitHub CLI handles authentication. Oplist does not store tokens or write to GitHub. Search results stay in memory. Presets, label rules, per-preset scroll anchors, window position, and preferences are saved locally in macOS user defaults.
+GitHub CLI handles authentication. Oplist does not store tokens or write to GitHub. Presets, label rules, per-preset scroll anchors, window position, and preferences are saved locally in macOS user defaults.
+
+Oplist also stores a compact comparison baseline in user defaults for the PRs in each preset's latest successful search. It includes GitHub node IDs, counts, status values, and fingerprints of approvals and review requests. It omits titles, URLs, comment bodies, and reviewer names. Deleting a preset removes its baseline.
 
 Clients connected to MCP can read saved queries and label rules and change local settings. These settings may include private names. Keep local configuration out of source control. MCP does not return PR content, diffs, or credentials.
 

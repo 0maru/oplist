@@ -23,9 +23,10 @@ struct PRList: View {
         self.preset = preset
         self.listing = listing
         self.compact = compact
-        self.rememberPosition = desk.filter.isEmpty
+        let remember = desk.filter.isEmpty && !desk.changesOnly
+        self.rememberPosition = remember
         let stored = desk.dashboard.anchor(for: preset.id)
-        _top = State(initialValue: desk.filter.isEmpty && listing.items.contains(where: { $0.id == stored }) ? stored : nil)
+        _top = State(initialValue: remember && listing.items.contains(where: { $0.id == stored }) ? stored : nil)
     }
 
     var body: some View {
@@ -45,7 +46,7 @@ struct PRList: View {
                     Color.clear.frame(width: 28)
                 }
                 .font(.system(size: 12, weight: .medium)).foregroundStyle(.secondary)
-                .frame(height: 32).padding(.horizontal, 18)
+                .frame(height: 32).padding(.leading, 31).padding(.trailing, 18)
                 .frame(width: contentWidth).frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .clipped()
                 Divider()
@@ -85,8 +86,11 @@ struct PRList: View {
         ForEach(items) { pr in
             PRRow(pr: pr, fetchedAt: desk.dashboard.result?.timestamp, compact: compact,
                   byUpdate: byUpdate, grouped: grouped, selected: desk.selectedRow == pr.id,
-                  rule: desk.dashboard.settings.firstRule(for: pr.labels), separateBadge: (contentWidth ?? 0) >= 760) {
-                desk.open(pr)
+                  rule: desk.dashboard.settings.firstRule(for: pr.labels), separateBadge: (contentWidth ?? 0) >= 760,
+                  changes: desk.dashboard.changes[pr.id] ?? []) {
+                desk.dashboard.markRead([pr], in: preset.id)
+            } open: {
+                desk.open(pr, in: preset.id)
             }.id(pr.id)
         }
     }
@@ -118,7 +122,7 @@ struct PRList: View {
     }
 }
 
-// Place both indicators above the row button so a click on either never opens the PR.
+// Place indicators above the row button so a click never opens the PR underneath.
 private struct IndicatorAnchor: PreferenceKey {
     static var defaultValue: Anchor<CGRect>? { nil }
 
@@ -136,6 +140,8 @@ private struct PRRow: View {
     let selected: Bool
     let rule: LabelRule?
     let separateBadge: Bool
+    let changes: [PRChange]
+    let markRead: () -> Void
     let open: () -> Void
     @State private var hovering = false
 
@@ -175,7 +181,7 @@ private struct PRRow: View {
     var body: some View {
         Button(action: open) {
             content
-            .padding(.horizontal, 18)
+            .padding(.leading, 31).padding(.trailing, 18)
             .padding(.vertical, compact ? 11 : 10)
             .frame(maxWidth: .infinity, minHeight: grouped ? 44 : 61, alignment: .leading)
             .background {
@@ -194,6 +200,9 @@ private struct PRRow: View {
         .onHover { hovering = $0 }
         .help(tooltip)
         .contextMenu {
+            if !changes.isEmpty {
+                Button("確認済みにする", systemImage: "checkmark.circle", action: markRead)
+            }
             Button("GitHub で開く", systemImage: "arrow.up.right.square", action: open)
             Button("リンクをコピー", systemImage: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
@@ -207,11 +216,28 @@ private struct PRRow: View {
                     HStack(spacing: indicatorSpacing) {
                         ApprovalIndicator(pr: pr, fetchedAt: fetchedAt, compact: compact)
                             .frame(width: approvalWidth)
+                            .environment(\.openURL, OpenURLAction { url in
+                                guard url == pr.url else { return .systemAction }
+                                open()
+                                return .handled
+                            })
                         CIIndicator(pr: pr, fetchedAt: fetchedAt, compact: compact)
                     }
                     .frame(width: rect.width, height: rect.height)
                     .position(x: rect.midX, y: rect.midY)
                 }
+            }
+        }
+        .overlay(alignment: .topLeading) {
+            if !changes.isEmpty {
+                IndicatorButton {
+                    Circle().fill(.blue).frame(width: 8, height: 8)
+                } details: {
+                    ChangeDetails(number: pr.number, changes: changes, markRead: markRead, open: open)
+                }
+                .frame(width: 20, height: 26).padding(.leading, 10).padding(.top, 7)
+                .accessibilityLabel("前回の確認からの変更 \(changes.count)件、PR #\(pr.number)")
+                .accessibilityHint("変更内容を表示")
             }
         }
     }

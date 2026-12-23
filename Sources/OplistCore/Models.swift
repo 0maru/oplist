@@ -20,6 +20,15 @@ public struct Preset: Codable, Identifiable, Equatable, Sendable {
             Preset(name: "CI失敗", query: baseQuery + " status:failure"),
             Preset(name: "承認済み", query: baseQuery + " review:approved"),
             Preset(name: "Draft", query: baseQuery + " draft:true")
+        ] + reviewPresets()
+    }
+
+    static func reviewPresets() -> [Preset] {
+        let open = "is:pr state:open archived:false"
+        return [
+            Preset(name: "レビュー依頼（自分宛て）", query: open + " user-review-requested:@me sort:updated-desc"),
+            Preset(name: "レビュー依頼（チーム含む）", query: open + " review-requested:@me sort:updated-desc"),
+            Preset(name: "変更依頼あり", query: baseQuery + " review:changes_requested")
         ]
     }
 }
@@ -33,6 +42,7 @@ public enum RefreshInterval: Int, CaseIterable, Codable, Sendable {
 }
 
 public struct Preferences: Codable, Equatable, Sendable {
+    private var addedReviewPresets = true
     public internal(set) var presets: [Preset]
     public internal(set) var selectedID: UUID?
     public internal(set) var interval: RefreshInterval = .minute
@@ -57,10 +67,27 @@ public struct Preferences: Codable, Equatable, Sendable {
         // Preserve presets and the selected search when opening pre-grouping settings.
         groupByRepository = try data.decodeIfPresent(Bool.self, forKey: .groupByRepository) ?? false
         labelRules = try data.decodeIfPresent([LabelRule].self, forKey: .labelRules) ?? []
+        addedReviewPresets = try data.decodeIfPresent(Bool.self, forKey: .addedReviewPresets) ?? false
+    }
+
+    mutating func migratePresets() {
+        guard !addedReviewPresets else { return }
+        addedReviewPresets = true
+        // These defaults contain only independent qualifiers. Keep existing names, order and IDs.
+        func qualifiers(_ query: String) -> [Substring] {
+            query.lowercased().split(whereSeparator: \.isWhitespace).sorted()
+        }
+        for candidate in Preset.reviewPresets() {
+            let duplicate = presets.contains {
+                $0.name.localizedCaseInsensitiveCompare(candidate.name) == .orderedSame ||
+                qualifiers($0.query) == qualifiers(candidate.query)
+            }
+            if !duplicate { presets.append(candidate) }
+        }
     }
 }
 
-public enum CIStatus: String, Sendable {
+public enum CIStatus: String, Codable, Sendable {
     case success = "SUCCESS", failed = "FAILURE", error = "ERROR"
     case pending = "PENDING", expected = "EXPECTED", none = "NONE", unknown = "UNKNOWN"
 }
@@ -99,6 +126,7 @@ public struct PullRequest: Identifiable, Equatable, Sendable {
     public let approvers: [Approval]
     public var approvals: Int { approvers.count }
     public let reviewRequests: ReviewRequests?
+    public let commentCount: Int?
     public let ci: CIReport
     public var checks: CIStatus { ci.status }
     public var checksURL: URL { url.appendingPathComponent("checks") }

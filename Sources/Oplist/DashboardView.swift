@@ -59,6 +59,10 @@ struct DashboardView: View {
             Button("OK", role: .cancel) {}
         }
         .onChange(of: model.settings.pinned) { desk.setLevel() }
+        .onChange(of: model.settings.selectedID) { desk.changesOnly = false }
+        .onChange(of: model.changes.isEmpty) {
+            if model.changes.isEmpty { desk.changesOnly = false }
+        }
     }
 
     private func header(width: CGFloat) -> some View {
@@ -144,6 +148,14 @@ struct DashboardView: View {
             Menu {
                 presetActions
                 Divider()
+                if let preset = model.selected, !model.changes.isEmpty {
+                    Toggle("変更のあるPRだけを表示", isOn: $desk.changesOnly)
+                    Button("表示中の変更をすべて確認済みにする", systemImage: "checkmark.circle") {
+                        model.markRead(desk.items, in: preset.id)
+                    }
+                    .disabled(!desk.items.contains { model.changes[$0.id] != nil })
+                    Divider()
+                }
                 if width < 520 {
                     Button("検索条件を表示／非表示", systemImage: "text.alignleft", action: model.toggleQuery)
                 }
@@ -209,7 +221,7 @@ struct DashboardView: View {
                 } else {
                     PRList(desk: desk, preset: preset, listing: listing, compact: compact)
                         .id(ListKey(id: preset.id, query: preset.query, filter: desk.filter,
-                                    grouped: model.settings.groupByRepository))
+                                    grouped: model.settings.groupByRepository, changesOnly: desk.changesOnly))
                 }
             } else if let error = model.error {
                 VStack(spacing: 12) {
@@ -238,8 +250,28 @@ struct DashboardView: View {
             } else if let timestamp = model.result?.timestamp {
                 Text(timestamp, format: .dateTime.hour().minute().second())
                     .monospacedDigit()
-                Text("更新")
+                if !compact || model.changes.isEmpty { Text("更新") }
             } else { Text("Oplist").fontWeight(.medium) }
+            if !model.changes.isEmpty {
+                Button {
+                    desk.changesOnly.toggle()
+                } label: {
+                    HStack(spacing: 5) {
+                        Circle().fill(.blue).frame(width: 7, height: 7)
+                        Text(compact ? "\(model.changes.count)" : "変更 \(model.changes.count)件")
+                            .monospacedDigit().fontWeight(.medium)
+                        if desk.changesOnly { Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)) }
+                    }
+                    .foregroundStyle(.blue)
+                    .padding(.horizontal, 7).frame(height: 22)
+                    .background(.blue.opacity(desk.changesOnly ? 0.17 : 0), in: Capsule())
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain).fixedSize()
+                .accessibilityLabel("変更のあるPR \(model.changes.count)件")
+                .accessibilityValue(desk.changesOnly ? "絞り込み中" : "すべて表示中")
+                .help(desk.changesOnly ? "変更の絞り込みを解除" : "変更のあるPRだけを表示")
+            }
             Spacer(minLength: 1)
             if !compact && desk.hotkey.value != .off {
                 Button(desk.hotkey.value.rawValue) { desk.showingSettings = true }
@@ -296,5 +328,5 @@ struct DashboardView: View {
 private struct ListKey: Hashable {
     let id: UUID
     let query, filter: String
-    let grouped: Bool
+    let grouped, changesOnly: Bool
 }

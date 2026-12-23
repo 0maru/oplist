@@ -19,6 +19,8 @@ public final class Dashboard {
         }
     }
     private var snapshots: [UUID: ResultPage] = [:]
+    private var histories: [UUID: ChangeHistory] = [:]
+    public var changes: [String: [PRChange]] { settings.selectedID.flatMap { histories[$0]?.changes } ?? [:] }
     public var result: ResultPage? { settings.selectedID.flatMap { snapshots[$0] } }
     public private(set) var loading = false
     public private(set) var error: String?
@@ -34,9 +36,10 @@ public final class Dashboard {
         self.sleep = sleep
         let restored = defaults.data(forKey: Self.storageKey).flatMap { try? JSONDecoder().decode(Preferences.self, from: $0) }
         var preferences = restored ?? Preferences()
+        preferences.migratePresets()
         if preferences.selected == nil { preferences.selectedID = preferences.presets.first?.id }
         self.settings = preferences
-        if restored == nil, let data = try? JSONEncoder().encode(preferences) {
+        if restored != preferences, let data = try? JSONEncoder().encode(preferences) {
             defaults.set(data, forKey: Self.storageKey)
         }
     }
@@ -103,9 +106,18 @@ public final class Dashboard {
 
     private func clearResults(_ id: UUID) {
         snapshots[id] = nil
+        histories[id] = nil
+        defaults.removeObject(forKey: ChangeHistory.key(for: id))
         recent[id] = nil
         defaults.removeObject(forKey: Self.anchorKey(id, grouped: false))
         defaults.removeObject(forKey: Self.anchorKey(id, grouped: true))
+    }
+
+    public func markRead(_ rows: [PullRequest], in id: UUID) {
+        guard id == settings.selectedID, let result, !changes.isEmpty else { return }
+        // An open menu may still refer to a row from before the latest refresh.
+        let requested = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        histories[id]?.acknowledge(result.items.filter { requested[$0.id] == $0 })
     }
 
     private func reloadSelection() {
@@ -175,6 +187,8 @@ public final class Dashboard {
             guard !Task.isCancelled, let self, self.selected == preset else { return }
             switch outcome {
             case .success(let result):
+                self.histories[preset.id, default: ChangeHistory(for: preset.id, defaults: self.defaults)]
+                    .update(result.items)
                 self.snapshots[preset.id] = result
             case .failure(let failure):
                 self.error = failure.localizedDescription

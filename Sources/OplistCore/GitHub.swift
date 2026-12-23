@@ -44,7 +44,7 @@ public struct GitHub: PRSearching {
             nodes {
               __typename
               ... on PullRequest {
-                id number title url state isDraft createdAt updatedAt reviewDecision
+                id number title url state isDraft createdAt updatedAt reviewDecision totalCommentsCount
                 repository { nameWithOwner }
                 labels(first: 100) {
                   nodes { id name color }
@@ -181,6 +181,7 @@ public struct GitHub: PRSearching {
             id: node.id, title: node.title, repository: node.repository.nameWithOwner,
             number: node.number, url: node.url, labels: try await labels(for: node), approvers: approvers,
             reviewRequests: node.reviewRequests?.pending(approvers: approvers),
+            commentCount: node.totalCommentsCount,
             ci: node.statusCheckRollup ?? CIReport(status: .none),
             createdAt: node.createdAt, updatedAt: node.updatedAt,
             isDraft: node.isDraft, state: node.state, changesRequested: node.reviewDecision == "CHANGES_REQUESTED"
@@ -304,6 +305,7 @@ private struct PRNode: Decodable {
     let createdAt, updatedAt: Date
     let isDraft: Bool
     let reviewDecision: String?
+    let totalCommentsCount: Int?
     let labels: Labels?
     let latestOpinionatedReviews: Reviews
     let reviewRequests: Requests?

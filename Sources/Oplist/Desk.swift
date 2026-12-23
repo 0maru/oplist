@@ -12,13 +12,17 @@ final class Desk {
     var showingLabelRules = false
     var find = false
     var filter = ""
+    var changesOnly = false
     var focusRequest = 0
     var scrollRequest = 0
     var openError = false
     @ObservationIgnored weak var window: NSWindow?
 
     var listing: PRListing {
-        PRListing(dashboard.result?.items ?? [], filter: filter, groupByRepository: dashboard.settings.groupByRepository)
+        let rows = dashboard.result?.items ?? []
+        let changes = dashboard.changes
+        return PRListing(changesOnly ? rows.filter { changes[$0.id] != nil } : rows,
+                         filter: filter, groupByRepository: dashboard.settings.groupByRepository)
     }
 
     var items: [PullRequest] { listing.items }
@@ -68,12 +72,16 @@ final class Desk {
         let list = items
         guard let id = dashboard.selected?.id, let row = list.first(where: { $0.id == selectedRow })
             ?? list.first(where: { $0.id == dashboard.anchor(for: id) }) ?? list.first else { return }
-        open(row)
+        open(row, in: id)
     }
 
-    func open(_ row: PullRequest) {
-        if let id = dashboard.selected?.id { dashboard.recent[id] = row.id }
-        if !NSWorkspace.shared.open(row.url) { openError = true }
+    func open(_ row: PullRequest, in id: UUID) {
+        guard NSWorkspace.shared.open(row.url) else {
+            openError = true
+            return
+        }
+        dashboard.recent[id] = row.id
+        dashboard.markRead([row], in: id)
     }
 
     func setLevel() {
