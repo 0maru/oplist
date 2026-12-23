@@ -162,7 +162,8 @@ struct DashboardView: View {
                 if width <= 455 {
                     Button("一覧を絞り込む", systemImage: "magnifyingglass", action: desk.beginFind)
                 }
-                Toggle("リポジトリ別に表示", isOn: Binding(get: { model.settings.groupByRepository }, set: model.setGrouping))
+                Toggle("リポジトリ別に表示", isOn: Binding(get: { model.settings.groupByRepository },
+                                                      set: { model.setGrouping($0) }))
                 Toggle("最前面に固定", isOn: Binding(get: { model.settings.pinned }, set: { _ in model.togglePin() }))
                 Button("ラベルの表示ルール…", systemImage: "tag") { desk.showingLabelRules = true }
                 Button("設定…", systemImage: "gearshape") { desk.showingSettings = true }
@@ -280,7 +281,7 @@ struct DashboardView: View {
                     .help("ウィンドウの呼び出しキーを変更")
             }
             Menu {
-                Picker("自動更新", selection: Binding(get: { model.settings.interval }, set: model.setInterval)) {
+                Picker("自動更新", selection: Binding(get: { model.settings.interval }, set: { model.setInterval($0) })) {
                     ForEach(RefreshInterval.allCases, id: \.rawValue) { value in Text(value.label).tag(value) }
                 }.pickerStyle(.inline)
                 Divider()

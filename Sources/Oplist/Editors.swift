@@ -88,14 +88,15 @@ struct SettingsView: View {
                 }
                 GridRow {
                     Text("自動更新")
-                    Picker("自動更新", selection: Binding(get: { desk.dashboard.settings.interval }, set: desk.dashboard.setInterval)) {
+                    Picker("自動更新", selection: Binding(get: { desk.dashboard.settings.interval },
+                                                     set: { desk.dashboard.setInterval($0) })) {
                         ForEach(RefreshInterval.allCases, id: \.rawValue) { value in Text(value.label).tag(value) }
                     }.labelsHidden().frame(width: 170)
                 }
                 GridRow {
                     Text("一覧")
                     Toggle("リポジトリ別に表示", isOn: Binding(get: { desk.dashboard.settings.groupByRepository },
-                                                          set: desk.dashboard.setGrouping))
+                                                          set: { desk.dashboard.setGrouping($0) }))
                 }
                 GridRow {
                     Text("ラベル")
