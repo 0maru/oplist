@@ -88,9 +88,10 @@ public enum MCP {
         case "initialize":
             let supported = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
             let version = params["protocolVersion"] as? String ?? ""
+            let appVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0-dev"
             result = ["protocolVersion": supported.contains(version) ? version : supported[0],
                       "capabilities": ["tools": ["listChanged": false]],
-                      "serverInfo": ["name": "oplist", "version": "0.8.0"]]
+                      "serverInfo": ["name": "oplist", "version": appVersion]]
         case "ping": result = [:]
         case "tools/list": result = ["tools": tools.map(\.schema)]
         case "tools/call":

@@ -1,10 +1,16 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+build=(swift build -c release)
+if [[ "${1:-}" == "--universal" ]]; then
+    build+=(--arch arm64 --arch x86_64)
+    shift
+fi
 destination="${1:-dist}"
-swift build -c release --product Oplist
-bin="$(swift build -c release --show-bin-path)"
+"${build[@]}" --product Oplist
+bin="$("${build[@]}" --show-bin-path)"
 stage="$(mktemp -d .build/app.XXXXXX)"
+trap 'rm -rf "$stage"' EXIT
 app="$stage/Oplist.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$stage/AppIcon.iconset" "$destination"
 install -m 755 "$bin/Oplist" "$app/Contents/MacOS/Oplist"

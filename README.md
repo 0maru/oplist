@@ -4,15 +4,17 @@
 
 The interface is in Japanese. Oplist uses SwiftUI and AppKit, with no external Swift packages.
 
-## Get started
+## Install on macOS
 
-You need macOS 15 or later, [GitHub CLI](https://cli.github.com/) signed in to github.com, and Xcode with Swift 6 to build the app.
+[Download Oplist.dmg](../../releases/latest/download/Oplist.dmg) · macOS 15 or later · Apple silicon and Intel
 
-1. Check your GitHub session with `gh auth status --hostname github.com`. If needed, run `gh auth login --hostname github.com`.
-2. From the repository root, run `./Scripts/build-app.sh`.
-3. Open `dist/Oplist.app` in Finder. You can move it to Applications. You can close the terminal.
+1. Open the disk image in Finder. Quit any running copy of Oplist, then drag **Oplist** to **Applications**.
+2. Eject the disk image and open Oplist from Applications.
+3. Oplist uses [GitHub CLI](https://cli.github.com/) for authentication. If you haven't signed in yet, install the CLI and run `gh auth login --hostname github.com` once. You can close the terminal afterwards.
 
-The build script signs the app locally. It does not use a Developer ID certificate or notarize the bundle.
+The app is ad-hoc signed. It has no Developer ID signature or Apple notarization. If macOS cannot verify the developer, review [Apple's instructions](https://support.apple.com/102445) and proceed only if you trust the download.
+
+To verify the download, save `Oplist.dmg.sha256` from the [same release](../../releases/latest) beside the disk image and run `shasum -a 256 -c Oplist.dmg.sha256` in that directory.
 
 ## Saved searches
 
@@ -134,4 +136,12 @@ Clients connected to MCP can read saved queries and label rules and change local
 
 ## Development
 
+With Xcode and Swift 6 installed, run `./Scripts/build-app.sh` to build `dist/Oplist.app` for your Mac. Run `./Scripts/build-dmg.sh` to build a Universal disk image and its SHA-256 checksum. The script mounts the image read-only and checks both architectures, the app signature, the Applications shortcut and the MCP version.
+
 Open `Package.swift` in Xcode or run `swift test` for the offline tests. To include read-only searches using the signed-in GitHub account, run `OPLIST_LIVE_TEST=1 swift test`. Quit other copies of Oplist before testing the global shortcut.
+
+### Publish a release
+
+Update `CFBundleShortVersionString` and increment `CFBundleVersion` in `Scripts/Info.plist`. Once the change is on `main`, choose **Actions → Release → Run workflow** on `main`. The workflow creates a tag such as `v1.2.3` at the tested commit. Pushing a matching version tag directly also triggers the workflow.
+
+The macOS job runs the offline tests, builds the DMG, and verifies its contents. A separate job checks the downloaded artifact and publishes `Oplist.dmg` and `Oplist.dmg.sha256` to GitHub Releases. Only that job has repository write access. The workflow uses the built-in GitHub token and needs no personal credentials.
