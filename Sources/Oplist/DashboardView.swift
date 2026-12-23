@@ -18,9 +18,14 @@ struct DashboardView: View {
                             .font(.system(size: 12, design: .monospaced))
                             .textSelection(.enabled).lineLimit(4).help(preset.query)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        Button("編集") { desk.editing = preset }.controlSize(.small)
+                            .padding(.vertical, 10)
+                        Button { desk.editing = preset } label: {
+                            Text("編集").font(.system(size: 12, weight: .medium)).barTarget(height: 38)
+                        }
+                        .buttonStyle(.plain).modifier(BarControlFeedback(inset: 2, color: .accentColor))
+                        .help("検索条件を編集　⌘E")
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .padding(.leading, 16).padding(.trailing, 4)
                     .background(.quaternary.opacity(0.5))
                     Divider()
                 }
@@ -66,11 +71,22 @@ struct DashboardView: View {
     }
 
     private func header(width: CGFloat) -> some View {
-        HStack(spacing: width < 480 ? 4 : 10) {
+        HStack(spacing: 0) {
             if width > 685 {
                 Text("Oplist").font(.system(size: 15, weight: .semibold))
-                    .padding(.trailing, 4).fixedSize()
+                    .padding(.trailing, 14).fixedSize()
             }
+            presetControl
+            Spacer(minLength: 14)
+            toolbarActions(width: width).fixedSize()
+        }
+        .frame(height: 54)
+        .padding(.leading, 88).padding(.trailing, 4)
+        .background(Color(nsColor: .windowBackgroundColor).gesture(WindowDragGesture()))
+    }
+
+    private var presetControl: some View {
+        Group {
             if let active = model.selected {
                 Menu {
                     ForEach(Array(model.settings.presets.enumerated()), id: \.element.id) { index, preset in
@@ -91,22 +107,34 @@ struct DashboardView: View {
                         if let count = model.result?.items.count {
                             Text("\(count)").font(.system(size: 11, weight: .medium)).monospacedDigit()
                                 .foregroundStyle(.secondary).padding(.horizontal, 6).padding(.vertical, 2)
-                                .background(.quaternary, in: Capsule())
+                                .background(.quaternary, in: Capsule()).fixedSize()
                         }
                         Image(systemName: "chevron.up.chevron.down").font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal, 10).frame(height: 30)
-                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.primary.opacity(0.13)))
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 10).barTarget()
                 }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+                .menuStyle(.button).menuIndicator(.hidden)
                 .accessibilityLabel("プリセット　\(active.name)").help("プリセットを選択　⌘1〜9")
             } else {
-                Button("プリセットを追加", systemImage: "plus", action: desk.newPreset)
+                Button(action: desk.newPreset) {
+                    Label("プリセットを追加", systemImage: "plus")
+                        .lineLimit(1).padding(.horizontal, 10).barTarget()
+                }
             }
-            Spacer(minLength: 0)
+        }
+        .buttonStyle(.plain)
+        .modifier(BarControlFeedback(inset: 0, color: .primary))
+        .background {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .strokeBorder(.primary.opacity(0.13))
+                .frame(height: 30)
+        }
+    }
+
+    private func toolbarActions(width: CGFloat) -> some View {
+        HStack(spacing: 0) {
             if width >= 520 {
                 Button {
                     model.toggleQuery()
@@ -116,9 +144,12 @@ struct DashboardView: View {
                         Image(systemName: model.settings.showsQuery ? "chevron.up" : "chevron.down")
                             .font(.system(size: 9, weight: .semibold))
                     }
-                    .foregroundStyle(model.settings.showsQuery ? Color.accentColor : .secondary)
-                    .font(.system(size: 12, weight: .medium)).fixedSize().frame(height: 28)
-                }.buttonStyle(.plain).disabled(model.selected == nil)
+                    .font(.system(size: 12, weight: .medium))
+                    .padding(.horizontal, 12).barTarget()
+                }
+                .buttonStyle(.plain)
+                .modifier(BarControlFeedback(inset: 3, active: model.settings.showsQuery))
+                .disabled(model.selected == nil)
             }
             if width > 455 {
                 iconButton("magnifyingglass", "一覧を絞り込む　⌘F", active: desk.find) {
@@ -131,13 +162,11 @@ struct DashboardView: View {
                         Image(systemName: "square.stack.3d.up").font(.system(size: 14, weight: .medium))
                         if width >= 770 { Text("リポジトリ別").font(.system(size: 12, weight: .medium)) }
                     }
-                    .foregroundStyle(model.settings.groupByRepository ? Color.accentColor : .secondary)
-                    .padding(.horizontal, 7).frame(height: 28).fixedSize()
-                    .background(Color.accentColor.opacity(model.settings.groupByRepository ? 0.12 : 0),
-                                in: RoundedRectangle(cornerRadius: 7))
-                    .contentShape(Rectangle())
+                    .padding(.horizontal, 12).barTarget()
                 }
-                .buttonStyle(.plain).help("リポジトリ別の表示を切り替える　⌘G")
+                .buttonStyle(.plain)
+                .modifier(BarControlFeedback(inset: width >= 770 ? 3 : 6, active: model.settings.groupByRepository))
+                .help("リポジトリ別の表示を切り替える　⌘G")
                 .accessibilityLabel("リポジトリ別").accessibilityValue(model.settings.groupByRepository ? "オン" : "オフ")
             }
             if width > 410 || model.settings.pinned {
@@ -169,14 +198,12 @@ struct DashboardView: View {
                 Button("設定…", systemImage: "gearshape") { desk.showingSettings = true }
             } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: 16, weight: .medium))
-                    .frame(width: 28, height: 28).contentShape(Rectangle())
+                    .barTarget()
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            .modifier(BarControlFeedback())
             .help("プリセット管理と設定").accessibilityLabel("プリセット管理と設定")
         }
-        .frame(height: 54)
-        .padding(.leading, 88).padding(.trailing, 12)
-        .background(Color(nsColor: .windowBackgroundColor).gesture(WindowDragGesture()))
     }
 
     @ViewBuilder private var presetActions: some View {
@@ -205,10 +232,13 @@ struct DashboardView: View {
                     if let id = model.settings.selectedID { model.recent[id] = desk.items.first?.id }
                 }
             Text("\(desk.items.count) 件").font(.caption).foregroundStyle(.secondary)
-            Button("閉じる", systemImage: "xmark.circle.fill", action: desk.endFind)
-                .labelStyle(.iconOnly).buttonStyle(.plain).foregroundStyle(.secondary)
+            Button(action: desk.endFind) {
+                Image(systemName: "xmark.circle.fill").barTarget(height: 38)
+            }
+            .buttonStyle(.plain).modifier(BarControlFeedback())
+            .help("絞り込みを閉じる　Esc").accessibilityLabel("閉じる")
         }
-        .padding(.horizontal, 16).frame(height: 38)
+        .padding(.leading, 16).padding(.trailing, 4).frame(height: 38)
     }
 
     @ViewBuilder private func mainList(compact: Bool) -> some View {
@@ -300,19 +330,19 @@ struct DashboardView: View {
                     Text(model.settings.interval.label).monospacedDigit()
                     Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold))
                 }
-                .padding(.horizontal, 10).frame(maxHeight: .infinity).contentShape(Rectangle())
+                .padding(.horizontal, 10).barTarget(height: 38)
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
-            .modifier(RefreshFeedback(inset: 2))
+            .modifier(BarControlFeedback(inset: 2))
             .help("自動更新の間隔を変更")
             .accessibilityLabel("自動更新").accessibilityValue(model.settings.interval.label)
 
             Button(action: model.refresh) {
                 Image(systemName: "arrow.clockwise").font(.system(size: 15, weight: .medium))
-                    .frame(width: 44).frame(maxHeight: .infinity).contentShape(Rectangle())
+                    .barTarget(height: 38)
             }
             .buttonStyle(.plain)
-            .modifier(RefreshFeedback(inset: 6))
+            .modifier(BarControlFeedback())
             .help("今すぐ更新　⌘R").accessibilityLabel("今すぐ更新　⌘R")
             .disabled(model.loading || model.selected == nil)
         }
@@ -338,27 +368,37 @@ struct DashboardView: View {
 
     private func iconButton(_ symbol: String, _ title: String, active: Bool, _ action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 14, weight: .medium))
-                .foregroundStyle(active ? Color.accentColor : Color.secondary)
-                .frame(width: 28, height: 28).contentShape(Rectangle())
-        }.buttonStyle(.plain).help(title).accessibilityLabel(title)
+            Image(systemName: symbol).font(.system(size: 14, weight: .medium)).barTarget()
+        }
+        .buttonStyle(.plain).modifier(BarControlFeedback(active: active))
+        .help(title).accessibilityLabel(title)
     }
 }
 
-private struct RefreshFeedback: ViewModifier {
+private extension View {
+    // Apply to the label so the padding also responds to clicks.
+    func barTarget(height: CGFloat = 44) -> some View {
+        frame(minWidth: 44).frame(height: height).contentShape(Rectangle())
+    }
+}
+
+private struct BarControlFeedback: ViewModifier {
     @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
-    let inset: CGFloat
+    var inset: CGFloat = 6
+    var color: Color = .secondary
+    var active = false
 
     func body(content: Content) -> some View {
         let highlighted = isEnabled && hovering
+        let selected = isEnabled && active
+        let opacity = highlighted ? (selected ? 0.22 : 0.13) : (selected ? 0.12 : 0)
         content
-            .foregroundStyle(highlighted ? Color.accentColor : .secondary)
+            .foregroundStyle(highlighted || selected ? Color.accentColor : color)
             .background {
-                // Inset the highlight without shrinking the full-height hit area.
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color.accentColor.opacity(highlighted ? 0.13 : 0))
-                    .padding(.horizontal, inset).padding(.vertical, 4)
+                    .fill(Color.accentColor.opacity(opacity))
+                    .frame(height: 30).padding(.horizontal, inset)
             }
             .pointerStyle(isEnabled ? .link : nil)
             .onHover { hovering = $0 }
