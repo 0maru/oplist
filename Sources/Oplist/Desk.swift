@@ -11,7 +11,12 @@ final class Desk {
     var showingSettings = false
     var showingLabelRules = false
     var find = false
-    var filter = ""
+    var filter = "" {
+        didSet {
+            guard oldValue != filter, let id = dashboard.settings.selectedID else { return }
+            dashboard.recent[id] = filter.isEmpty && !changesOnly ? nil : items.first?.id
+        }
+    }
     var changesOnly = false
     var focusRequest = 0
     var scrollRequest = 0
@@ -19,10 +24,7 @@ final class Desk {
     @ObservationIgnored weak var window: NSWindow?
 
     var listing: PRListing {
-        let rows = dashboard.result?.items ?? []
-        let changes = dashboard.changes
-        return PRListing(changesOnly ? rows.filter { changes[$0.id] != nil } : rows,
-                         filter: filter, groupByRepository: dashboard.settings.groupByRepository)
+        dashboard.listing(filter: filter, changesOnly: changesOnly)
     }
 
     var items: [PullRequest] { listing.items }
@@ -30,7 +32,7 @@ final class Desk {
     func toggleGrouping() { dashboard.setGrouping(!dashboard.settings.groupByRepository) }
 
     var selectedRow: String? {
-        guard let id = dashboard.selected?.id else { return nil }
+        guard let id = dashboard.settings.selectedID else { return nil }
         return dashboard.recent[id]
     }
 
@@ -57,21 +59,17 @@ final class Desk {
     }
 
     func move(_ offset: Int) {
-        guard let id = dashboard.selected?.id else { return }
-        let list = items
-        guard !list.isEmpty else { return }
-        let current = list.firstIndex { $0.id == selectedRow }
-        let anchor = dashboard.anchor(for: id)
-        let first = list.firstIndex { $0.id == anchor } ?? 0
-        let index = current.map { min(max(0, $0 + offset), list.count - 1) } ?? first
-        dashboard.recent[id] = list[index].id
+        guard let id = dashboard.settings.selectedID,
+              let row = listing.target(selected: selectedRow, offset: offset, anchor: dashboard.anchor(for: id))
+        else { return }
+        dashboard.recent[id] = row.id
         scrollRequest += 1
     }
 
     func openSelected() {
-        let list = items
-        guard let id = dashboard.selected?.id, let row = list.first(where: { $0.id == selectedRow })
-            ?? list.first(where: { $0.id == dashboard.anchor(for: id) }) ?? list.first else { return }
+        guard let id = dashboard.settings.selectedID,
+              let row = listing.target(selected: selectedRow, offset: 0, anchor: dashboard.anchor(for: id))
+        else { return }
         open(row, in: id)
     }
 
@@ -98,6 +96,7 @@ final class Desk {
     }
 
     func hide() {
+        dashboard.flushAnchors()
         // Ordering the window out also works when a different app has keyboard focus.
         if window?.attachedSheet == nil { window?.orderOut(nil) }
         NSApp.hide(nil)

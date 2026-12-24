@@ -228,9 +228,6 @@ struct DashboardView: View {
                     guard !Task.isCancelled, desk.find else { return }
                     findFocused = true
                 }
-                .onChange(of: desk.filter) {
-                    if let id = model.settings.selectedID { model.recent[id] = desk.items.first?.id }
-                }
             Text("\(desk.items.count) 件").font(.caption).foregroundStyle(.secondary)
             Button(action: desk.endFind) {
                 Image(systemName: "xmark.circle.fill").barTarget(height: 38)
@@ -251,7 +248,7 @@ struct DashboardView: View {
                     empty("絞り込みに一致するPRはありません", "magnifyingglass", "絞り込みを解除", desk.endFind)
                 } else {
                     PRList(desk: desk, preset: preset, listing: listing, compact: compact)
-                        .id(ListKey(id: preset.id, query: preset.query, filter: desk.filter,
+                        .id(ListKey(id: preset.id, query: preset.query,
                                     grouped: model.settings.groupByRepository, changesOnly: desk.changesOnly))
                 }
             } else if let error = model.error {
@@ -407,6 +404,6 @@ private struct BarControlFeedback: ViewModifier {
 
 private struct ListKey: Hashable {
     let id: UUID
-    let query, filter: String
+    let query: String
     let grouped, changesOnly: Bool
 }

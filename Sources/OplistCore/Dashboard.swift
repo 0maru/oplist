@@ -1,6 +1,20 @@
 import Foundation
 import Observation
 
+/// Keep the displayed rows stable when a poll only advances the fetch time.
+@Observable @MainActor
+public final class Snapshot {
+    public let items: [PullRequest]
+    public fileprivate(set) var limited: Bool
+    public fileprivate(set) var timestamp: Date
+
+    fileprivate init(_ page: ResultPage) {
+        items = page.items
+        limited = page.limited
+        timestamp = page.timestamp
+    }
+}
+
 @Observable @MainActor
 public final class Dashboard {
     @ObservationIgnored private let defaults: UserDefaults
@@ -9,6 +23,9 @@ public final class Dashboard {
     @ObservationIgnored private var fetch: Task<Void, Never>?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var running = false
+    @ObservationIgnored private var pendingAnchors: [String: String] = [:]
+    @ObservationIgnored private var historyWrites: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var cachedListing: (key: ListingKey, value: PRListing)?
     private static let storageKey = "dashboard.settings.v1"
 
     public private(set) var settings: Preferences {
@@ -18,10 +35,10 @@ public final class Dashboard {
             }
         }
     }
-    private var snapshots: [UUID: ResultPage] = [:]
+    private var snapshots: [UUID: Snapshot] = [:]
     private var histories: [UUID: ChangeHistory] = [:]
     public var changes: [String: [PRChange]] { settings.selectedID.flatMap { histories[$0]?.changes } ?? [:] }
-    public var result: ResultPage? { settings.selectedID.flatMap { snapshots[$0] } }
+    public var result: Snapshot? { settings.selectedID.flatMap { snapshots[$0] } }
     public private(set) var loading = false
     public private(set) var error: String?
     public var recent: [UUID: String] = [:]
@@ -55,6 +72,33 @@ public final class Dashboard {
         timer?.cancel()
         fetch?.cancel()
         loading = false
+        flushAnchors()
+        for (id, task) in historyWrites {
+            task.cancel()
+            if let data = histories[id]?.encoded() {
+                defaults.set(data, forKey: ChangeHistory.key(for: id))
+            }
+        }
+        historyWrites.removeAll()
+    }
+
+    private struct ListingKey: Equatable {
+        let id: UUID?
+        let filter: String
+        let changesOnly, grouped: Bool
+    }
+
+    public func listing(filter: String, changesOnly: Bool) -> PRListing {
+        let key = ListingKey(id: settings.selectedID, filter: filter, changesOnly: changesOnly,
+                             grouped: settings.groupByRepository)
+        // Read observed inputs even on a cache hit so every caller tracks the same dependencies.
+        let rows = result?.items ?? []
+        let pending = changesOnly ? changes : [:]
+        if let cachedListing, cachedListing.key == key { return cachedListing.value }
+        let listing = PRListing(changesOnly ? rows.filter { pending[$0.id] != nil } : rows,
+                                filter: filter, groupByRepository: key.grouped)
+        cachedListing = (key, listing)
+        return listing
     }
 
     public func choose(_ id: UUID) {
@@ -105,19 +149,40 @@ public final class Dashboard {
     }
 
     private func clearResults(_ id: UUID) {
+        cachedListing = nil
+        historyWrites.removeValue(forKey: id)?.cancel()
         snapshots[id] = nil
         histories[id] = nil
         defaults.removeObject(forKey: ChangeHistory.key(for: id))
         recent[id] = nil
-        defaults.removeObject(forKey: Self.anchorKey(id, grouped: false))
-        defaults.removeObject(forKey: Self.anchorKey(id, grouped: true))
+        for grouped in [false, true] {
+            let key = Self.anchorKey(id, grouped: grouped)
+            pendingAnchors[key] = nil
+            defaults.removeObject(forKey: key)
+        }
     }
 
     public func markRead(_ rows: [PullRequest], in id: UUID) {
         guard id == settings.selectedID, let result, !changes.isEmpty else { return }
         // An open menu may still refer to a row from before the latest refresh.
         let requested = Dictionary(rows.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        histories[id]?.acknowledge(result.items.filter { requested[$0.id] == $0 })
+        let visible = result.items.filter { requested[$0.id] == $0 }
+        guard histories[id]?.acknowledge(visible) == true else { return }
+        if cachedListing?.key.changesOnly == true { cachedListing = nil }
+        scheduleHistoryWrite(for: id)
+    }
+
+    private func scheduleHistoryWrite(for id: UUID) {
+        historyWrites[id]?.cancel()
+        historyWrites[id] = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
+            guard let history = self?.histories[id] else { return }
+            let data = await Task.detached(priority: .utility) { history.encoded() }.value
+            // A newer edit, deletion or shutdown can supersede the in-flight encoding.
+            guard let self, !Task.isCancelled else { return }
+            if let data { self.defaults.set(data, forKey: ChangeHistory.key(for: id)) }
+            self.historyWrites[id] = nil
+        }
     }
 
     private func reloadSelection() {
@@ -166,12 +231,19 @@ public final class Dashboard {
     }
 
     public func anchor(for id: UUID) -> String? {
-        defaults.string(forKey: Self.anchorKey(id, grouped: settings.groupByRepository))
+        let key = Self.anchorKey(id, grouped: settings.groupByRepository)
+        return pendingAnchors[key] ?? defaults.string(forKey: key)
     }
 
     public func remember(_ anchor: String?, for preset: Preset, grouped: Bool? = nil) {
         guard let anchor, settings.presets.contains(where: { $0.id == preset.id && $0.query == preset.query }) else { return }
-        defaults.set(anchor, forKey: Self.anchorKey(preset.id, grouped: grouped ?? settings.groupByRepository))
+        pendingAnchors[Self.anchorKey(preset.id, grouped: grouped ?? settings.groupByRepository)] = anchor
+    }
+
+    public func flushAnchors() {
+        guard !pendingAnchors.isEmpty else { return }
+        for (key, anchor) in pendingAnchors { defaults.set(anchor, forKey: key) }
+        pendingAnchors.removeAll(keepingCapacity: true)
     }
 
     public func refresh() {
@@ -179,17 +251,32 @@ public final class Dashboard {
         timer?.cancel()
         loading = true
         error = nil
+        let previous = result?.items
         fetch = Task { [weak self, github] in
             let outcome: Result<ResultPage, Error>
             do { outcome = .success(try await github.search(preset.query)) }
             catch { outcome = .failure(error) }
+            let unchanged: Bool
+            if case let .success(page) = outcome, let previous, !Task.isCancelled {
+                unchanged = await Task.detached { previous == page.items }.value
+            } else {
+                unchanged = false
+            }
             // Even a delayed, non-cooperative request may never replace a newer selection.
             guard !Task.isCancelled, let self, self.selected == preset else { return }
             switch outcome {
             case .success(let result):
-                self.histories[preset.id, default: ChangeHistory(for: preset.id, defaults: self.defaults)]
-                    .update(result.items)
-                self.snapshots[preset.id] = result
+                if unchanged, let snapshot = self.snapshots[preset.id] {
+                    snapshot.timestamp = result.timestamp
+                    if snapshot.limited != result.limited { snapshot.limited = result.limited }
+                } else {
+                    self.cachedListing = nil
+                    if self.histories[preset.id, default: ChangeHistory(for: preset.id, defaults: self.defaults)]
+                        .update(result.items) {
+                        self.scheduleHistoryWrite(for: preset.id)
+                    }
+                    self.snapshots[preset.id] = Snapshot(result)
+                }
             case .failure(let failure):
                 self.error = failure.localizedDescription
             }

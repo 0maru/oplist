@@ -3,11 +3,12 @@ import OplistCore
 
 struct CIIndicator: View {
     let pr: PullRequest
-    let fetchedAt: Date?
+    let popup: IndicatorPopover
+    let model: Dashboard
     let compact: Bool
 
     var body: some View {
-        IndicatorButton {
+        IndicatorButton(popup: popup, target: .init(pr.id, .ci)) {
             HStack(spacing: 4) {
                 if compact { Text("CI").foregroundStyle(.secondary) }
                 Image(systemName: pr.checks.symbol).foregroundStyle(pr.checks.color).font(.system(size: 13))
@@ -15,7 +16,7 @@ struct CIIndicator: View {
             }
             .font(.system(size: 12))
         } details: {
-            CIDetails(report: pr.ci, checksURL: pr.checksURL, fetchedAt: fetchedAt)
+            CIDetails(report: pr.ci, checksURL: pr.checksURL, fetchedAt: model.result?.timestamp)
         }
         .accessibilityLabel("CI \(pr.checks.title)")
         .accessibilityHint("チェックの詳細を表示")

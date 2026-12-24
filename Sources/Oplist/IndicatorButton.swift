@@ -2,38 +2,44 @@ import SwiftUI
 import OplistCore
 
 struct IndicatorButton<Label: View, Details: View>: View {
+    let popup: IndicatorPopover
+    let target: IndicatorPopover.Target
     @ViewBuilder let label: () -> Label
     @ViewBuilder let details: () -> Details
-    @State private var popup = IndicatorPopover()
+    @State private var hovering = false
 
     var body: some View {
         Button {
-            popup.pin()
+            popup.pin(target)
         } label: {
             label()
                 .fixedSize(horizontal: true, vertical: false)
                 .padding(.horizontal, 6).frame(height: 20)
-                .background(Color.primary.opacity(popup.overIndicator || popup.isPresented ? 0.08 : 0),
+                .background(Color.primary.opacity(hovering || popup.presented == target ? 0.08 : 0),
                             in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                 // Keep the full column interactive without painting its empty space.
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain).focusable(false)
-        .onHover { popup.overIndicator = $0 }
-        .task(id: popup.pending) {
-            guard let transition = popup.pending else { return }
-            do { try await Task.sleep(for: transition.delay) }
-            catch { return }
-            popup.apply(transition)
+        .onHover { inside in
+            hovering = inside
+            popup.hover(target, inside: inside)
         }
-        .popover(isPresented: $popup.isPresented, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
-            details()
-                .contentShape(Rectangle())
-                .onHover { popup.overDetails = $0 }
-                .onExitCommand { popup.isPresented = false }
+        .background {
+            if popup.presented == target {
+                Color.clear.popover(isPresented: Binding(
+                    get: { popup.presented == target },
+                    set: { if !$0 { popup.dismiss(target) } }
+                ), arrowEdge: .top) {
+                    details()
+                        .contentShape(Rectangle())
+                        .onHover { popup.hoverDetails(target, inside: $0) }
+                        .onExitCommand { popup.dismiss(target) }
+                }
+            }
         }
-        .onDisappear { popup.isPresented = false }
+        .onDisappear { popup.remove(target) }
     }
 }
 

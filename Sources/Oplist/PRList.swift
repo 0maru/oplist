@@ -2,6 +2,8 @@ import SwiftUI
 import OplistCore
 
 struct PRList: View {
+    private enum ScrollTarget { case start }
+
     let desk: Desk
     let preset: Preset
     let listing: PRListing
@@ -9,8 +11,9 @@ struct PRList: View {
     let compact: Bool
     @State private var top: String?
     @State private var contentWidth: CGFloat?
+    @State private var popup = IndicatorPopover()
     private let rememberPosition: Bool
-    private var byUpdate: Bool { preset.query.contains("sort:updated-") }
+    private let byUpdate: Bool
     private var arrow: String? {
         let field = byUpdate ? "updated" : "created"
         if preset.query.contains("sort:\(field)-desc") { return "arrow.down" }
@@ -23,10 +26,11 @@ struct PRList: View {
         self.preset = preset
         self.listing = listing
         self.compact = compact
+        self.byUpdate = preset.query.contains("sort:updated-")
         let remember = desk.filter.isEmpty && !desk.changesOnly
         self.rememberPosition = remember
-        let stored = desk.dashboard.anchor(for: preset.id)
-        _top = State(initialValue: remember && listing.items.contains(where: { $0.id == stored }) ? stored : nil)
+        let stored = remember ? desk.dashboard.anchor(for: preset.id) : nil
+        _top = State(initialValue: stored.flatMap { listing.contains($0) ? $0 : nil })
     }
 
     var body: some View {
@@ -70,10 +74,24 @@ struct PRList: View {
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                         if width > 0 { contentWidth = width }
                     }
+                    .id(ScrollTarget.start)
                 }
                 .scrollPosition(id: $top, anchor: .top)
                 .onChange(of: top) {
                     if rememberPosition { desk.dashboard.remember(top, for: preset, grouped: grouped) }
+                }
+                .onScrollPhaseChange { _, phase in
+                    if phase == .idle { desk.dashboard.flushAnchors() }
+                }
+                .onDisappear { desk.dashboard.flushAnchors() }
+                .onChange(of: desk.filter) {
+                    let stored = rememberPosition ? desk.dashboard.anchor(for: preset.id) : nil
+                    if let stored, listing.contains(stored), stored != listing.items.first?.id {
+                        reader.scrollTo(stored, anchor: .top)
+                    } else if top != listing.items.first?.id {
+                        // Include the pinned repository header above the first match.
+                        reader.scrollTo(ScrollTarget.start, anchor: .top)
+                    }
                 }
                 .onChange(of: desk.scrollRequest) {
                     if let id = desk.selectedRow { reader.scrollTo(id) }
@@ -84,14 +102,11 @@ struct PRList: View {
 
     private func rows(_ items: [PullRequest]) -> some View {
         ForEach(items) { pr in
-            PRRow(pr: pr, fetchedAt: desk.dashboard.result?.timestamp, compact: compact,
+            PRRow(pr: pr, desk: desk, presetID: preset.id, popup: popup, compact: compact,
                   byUpdate: byUpdate, grouped: grouped, selected: desk.selectedRow == pr.id,
                   rule: desk.dashboard.settings.firstRule(for: pr.labels), separateBadge: (contentWidth ?? 0) >= 760,
-                  changes: desk.dashboard.changes[pr.id] ?? []) {
-                desk.dashboard.markRead([pr], in: preset.id)
-            } open: {
-                desk.open(pr, in: preset.id)
-            }.id(pr.id)
+                  changes: desk.dashboard.changes[pr.id] ?? [])
+                .equatable().id(pr.id)
         }
     }
 
@@ -122,18 +137,11 @@ struct PRList: View {
     }
 }
 
-// Place indicators above the row button so a click never opens the PR underneath.
-private struct IndicatorAnchor: PreferenceKey {
-    static var defaultValue: Anchor<CGRect>? { nil }
-
-    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
-        value = nextValue() ?? value
-    }
-}
-
-private struct PRRow: View {
+private struct PRRow: View, Equatable {
     let pr: PullRequest
-    let fetchedAt: Date?
+    let desk: Desk
+    let presetID: UUID
+    let popup: IndicatorPopover
     let compact: Bool
     let byUpdate: Bool
     let grouped: Bool
@@ -141,31 +149,39 @@ private struct PRRow: View {
     let rule: LabelRule?
     let separateBadge: Bool
     let changes: [PRChange]
-    let markRead: () -> Void
-    let open: () -> Void
     @State private var hovering = false
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.selected == rhs.selected && lhs.compact == rhs.compact && lhs.grouped == rhs.grouped &&
+        lhs.byUpdate == rhs.byUpdate && lhs.separateBadge == rhs.separateBadge &&
+        lhs.presetID == rhs.presetID && lhs.rule == rhs.rule && lhs.changes == rhs.changes &&
+        lhs.desk === rhs.desk && lhs.popup === rhs.popup && lhs.pr == rhs.pr
+    }
+
+    private func markRead() { desk.dashboard.markRead([pr], in: presetID) }
+    private func open() { desk.open(pr, in: presetID) }
 
     @ViewBuilder private var content: some View {
         if compact {
             VStack(alignment: .leading, spacing: 6) {
-                description
+                description.allowsHitTesting(false)
                 HStack(spacing: 12) {
                     indicators
                     Spacer()
-                    date
-                    arrow
+                    date.allowsHitTesting(false)
+                    arrow.allowsHitTesting(false)
                 }
             }
         } else {
             HStack(spacing: 0) {
-                description
+                description.allowsHitTesting(false)
                 if separateBadge, let rule {
                     RuleBadge(rule: rule).frame(maxWidth: 156, alignment: .trailing)
-                        .padding(.leading, 6).layoutPriority(1)
+                        .padding(.leading, 6).layoutPriority(1).allowsHitTesting(false)
                 }
                 indicators
-                date.frame(width: 76, alignment: .trailing)
-                arrow.frame(width: 28, alignment: .trailing)
+                date.frame(width: 76, alignment: .trailing).allowsHitTesting(false)
+                arrow.frame(width: 28, alignment: .trailing).allowsHitTesting(false)
             }
         }
     }
@@ -179,8 +195,7 @@ private struct PRRow: View {
     }
 
     var body: some View {
-        Button(action: open) {
-            content
+        content
             .padding(.leading, 31).padding(.trailing, 18)
             .padding(.vertical, compact ? 11 : 10)
             .frame(maxWidth: .infinity, minHeight: grouped ? 44 : 61, alignment: .leading)
@@ -189,57 +204,41 @@ private struct PRRow: View {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .fill(selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(hovering ? 0.055 : 0))
                     .padding(.horizontal, 6).padding(.vertical, 2)
+                // The row and its detail buttons are independent hit targets.
+                Button(action: open) {
+                    Color.clear.contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).focusable(false)
+                .accessibilityLabel("GitHubで開く　\(pr.repository) #\(pr.number)　\(pr.title)")
             }
             .overlay(alignment: .bottom) {
                 Rectangle().fill(Color(nsColor: .separatorColor).opacity(0.7))
                     .frame(height: 0.5).padding(.horizontal, 17)
             }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain).focusable(false)
-        .onHover { hovering = $0 }
-        .help(tooltip)
-        .contextMenu {
-            if !changes.isEmpty {
-                Button("確認済みにする", systemImage: "checkmark.circle", action: markRead)
+            .onHover { hovering = $0 }
+            .help(tooltip)
+            .contextMenu {
+                if !changes.isEmpty {
+                    Button("確認済みにする", systemImage: "checkmark.circle", action: markRead)
+                }
+                Button("GitHub で開く", systemImage: "arrow.up.right.square", action: open)
+                Button("リンクをコピー", systemImage: "doc.on.doc") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(pr.url.absoluteString, forType: .string)
+                }
             }
-            Button("GitHub で開く", systemImage: "arrow.up.right.square", action: open)
-            Button("リンクをコピー", systemImage: "doc.on.doc") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(pr.url.absoluteString, forType: .string)
-            }
-        }
-        .overlayPreferenceValue(IndicatorAnchor.self) { anchor in
-            if let anchor {
-                GeometryReader { proxy in
-                    let rect = proxy[anchor]
-                    HStack(spacing: indicatorSpacing) {
-                        ApprovalIndicator(pr: pr, fetchedAt: fetchedAt, compact: compact)
-                            .frame(width: approvalWidth)
-                            .environment(\.openURL, OpenURLAction { url in
-                                guard url == pr.url else { return .systemAction }
-                                open()
-                                return .handled
-                            })
-                        CIIndicator(pr: pr, fetchedAt: fetchedAt, compact: compact)
+            .overlay(alignment: .topLeading) {
+                if !changes.isEmpty {
+                    IndicatorButton(popup: popup, target: .init(pr.id, .changes)) {
+                        Circle().fill(.blue).frame(width: 8, height: 8)
+                    } details: {
+                        ChangeDetails(number: pr.number, changes: changes, markRead: markRead, open: open)
                     }
-                    .frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
+                    .frame(width: 20, height: 26).padding(.leading, 10).padding(.top, 7)
+                    .accessibilityLabel("前回の確認からの変更 \(changes.count)件、PR #\(pr.number)")
+                    .accessibilityHint("変更内容を表示")
                 }
             }
-        }
-        .overlay(alignment: .topLeading) {
-            if !changes.isEmpty {
-                IndicatorButton {
-                    Circle().fill(.blue).frame(width: 8, height: 8)
-                } details: {
-                    ChangeDetails(number: pr.number, changes: changes, markRead: markRead, open: open)
-                }
-                .frame(width: 20, height: 26).padding(.leading, 10).padding(.top, 7)
-                .accessibilityLabel("前回の確認からの変更 \(changes.count)件、PR #\(pr.number)")
-                .accessibilityHint("変更内容を表示")
-            }
-        }
     }
 
     private var description: some View {
@@ -290,9 +289,18 @@ private struct PRRow: View {
     private var indicatorSpacing: CGFloat { compact ? 12 : 0 }
 
     private var indicators: some View {
-        Color.clear.frame(width: approvalWidth + indicatorSpacing + (compact ? 82 : 76), height: 24)
-            .anchorPreference(key: IndicatorAnchor.self, value: .bounds) { $0 }
-            .accessibilityHidden(true)
+        HStack(spacing: indicatorSpacing) {
+            ApprovalIndicator(pr: pr, popup: popup, model: desk.dashboard, compact: compact)
+                .frame(width: approvalWidth)
+                .environment(\.openURL, OpenURLAction { url in
+                    guard url == pr.url else { return .systemAction }
+                    open()
+                    return .handled
+                })
+            CIIndicator(pr: pr, popup: popup, model: desk.dashboard, compact: compact)
+                .frame(width: compact ? 82 : 76)
+        }
+        .frame(height: 24)
     }
 
     private var date: some View {
@@ -324,53 +332,65 @@ private struct LabelPill: View {
 
     var body: some View {
         let color = tint
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6)
-                .overlay { Circle().strokeBorder(.primary.opacity(0.15), lineWidth: 0.5) }
-            Text(verbatim: label.name)
-                .font(.system(size: 11, weight: .medium)).foregroundStyle(.primary)
-                .lineLimit(1).truncationMode(.middle)
-        }
-        .padding(.horizontal, 7).padding(.vertical, 2)
-        .background(color.opacity(0.14), in: Capsule())
-        .overlay { Capsule().strokeBorder(color.opacity(0.4), lineWidth: 0.75) }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("ラベル \(label.name)")
+        Text(verbatim: label.name)
+            .font(.system(size: 11, weight: .medium)).foregroundStyle(.primary)
+            .lineLimit(1).truncationMode(.middle)
+            .padding(.leading, 17).padding(.trailing, 7).padding(.vertical, 2)
+            .background {
+                Capsule().fill(color.opacity(0.14)).strokeBorder(color.opacity(0.4), lineWidth: 0.75)
+            }
+            .overlay(alignment: .leading) {
+                Circle().fill(color).strokeBorder(.primary.opacity(0.15), lineWidth: 0.5)
+                    .frame(width: 6, height: 6).padding(.leading, 7)
+            }
+            .accessibilityLabel("ラベル \(label.name)")
     }
 }
 
 /// Wrap complete badges below the title within the space left by the status columns.
 private struct MetadataFlow: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let frames = frames(width: proposal.width ?? .infinity, subviews: subviews)
-        return CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+    struct Cache {
+        let intrinsic: [CGSize]
+        var width: CGFloat?
+        var frames: [CGRect] = []
+        var size: CGSize = .zero
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for (view, frame) in zip(subviews, frames(width: bounds.width, subviews: subviews)) {
+    func makeCache(subviews: Subviews) -> Cache {
+        Cache(intrinsic: subviews.map { $0.sizeThatFits(.unspecified) })
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+        layout(width: proposal.width ?? .infinity, subviews: subviews, cache: &cache)
+        return cache.size
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
+        layout(width: bounds.width, subviews: subviews, cache: &cache)
+        for (view, frame) in zip(subviews, cache.frames) {
             view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
                        proposal: ProposedViewSize(frame.size))
         }
     }
 
-    private func frames(width: CGFloat, subviews: Subviews) -> [CGRect] {
-        var result: [CGRect] = []
-        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0
-        for view in subviews {
-            var size = view.sizeThatFits(.unspecified)
-            if size.width > width {
-                size = view.sizeThatFits(ProposedViewSize(width: width, height: nil))
-            }
+    private func layout(width: CGFloat, subviews: Subviews, cache: inout Cache) {
+        guard cache.width != width else { return }
+        cache.width = width
+        cache.frames.removeAll(keepingCapacity: true)
+        var x: CGFloat = 0, y: CGFloat = 0, lineHeight: CGFloat = 0, maxX: CGFloat = 0
+        for (view, ideal) in zip(subviews, cache.intrinsic) {
+            let size = ideal.width > width ? view.sizeThatFits(ProposedViewSize(width: width, height: nil)) : ideal
             if x > 0 && x + size.width > width {
                 x = 0
                 y += lineHeight + 4
                 lineHeight = 0
             }
-            result.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            cache.frames.append(CGRect(origin: CGPoint(x: x, y: y), size: size))
+            maxX = max(maxX, x + size.width)
             x += size.width + 6
             lineHeight = max(lineHeight, size.height)
         }
-        return result
+        cache.size = CGSize(width: maxX, height: y + lineHeight)
     }
 }
 

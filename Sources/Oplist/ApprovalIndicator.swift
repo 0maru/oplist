@@ -3,7 +3,8 @@ import OplistCore
 
 struct ApprovalIndicator: View {
     let pr: PullRequest
-    let fetchedAt: Date?
+    let popup: IndicatorPopover
+    let model: Dashboard
     let compact: Bool
 
     private var accessibilityText: String {
@@ -13,7 +14,7 @@ struct ApprovalIndicator: View {
     }
 
     var body: some View {
-        IndicatorButton {
+        IndicatorButton(popup: popup, target: .init(pr.id, .approval)) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 if compact { Text("承認").font(.caption).padding(.trailing, 2) }
                 Text("\(pr.approvals)").font(.system(size: 14, weight: pr.approvals > 0 ? .semibold : .regular))
@@ -22,7 +23,8 @@ struct ApprovalIndicator: View {
             }
             .foregroundStyle(pr.approvals == 0 ? Color.secondary : .primary)
         } details: {
-            ApprovalDetails(approvers: pr.approvers, requests: pr.reviewRequests, prURL: pr.url, fetchedAt: fetchedAt)
+            ApprovalDetails(approvers: pr.approvers, requests: pr.reviewRequests, prURL: pr.url,
+                            fetchedAt: model.result?.timestamp)
         }
         .accessibilityLabel(accessibilityText)
         .accessibilityHint("承認者とレビュー依頼先を表示")

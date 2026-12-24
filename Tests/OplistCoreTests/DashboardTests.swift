@@ -20,7 +20,7 @@ private actor Responses: PRSearching {
     }
 }
 
-private actor ClockStub {
+actor ClockStub {
     private(set) var delays = [Duration]()
     private var waits = [CheckedContinuation<Void, Never>]()
     func wait(_ duration: Duration) async {
@@ -31,7 +31,7 @@ private actor ClockStub {
 }
 
 @MainActor
-private func eventually(_ predicate: @MainActor () async -> Bool) async throws {
+func eventually(_ predicate: @MainActor () async -> Bool) async throws {
     for _ in 0..<300 {
         if await predicate() { return }
         try await Task.sleep(for: .milliseconds(5))
@@ -72,6 +72,7 @@ func persistence() async throws {
         model.togglePin()
         model.toggleQuery()
         model.setInterval(.fiveMinutes)
+        model.stop()
         let restored = Dashboard(defaults: store)
         #expect(restored.settings == model.settings)
         #expect(restored.anchor(for: original.id) == "first")
@@ -129,6 +130,7 @@ func groupingMigration() async throws {
         model.setGrouping(true)
         #expect(model.anchor(for: preset.id) == nil)
         model.remember("group-row", for: preset)
+        model.flushAnchors()
         let restored = Dashboard(defaults: store)
         #expect(restored.settings.groupByRepository)
         #expect(restored.anchor(for: preset.id) == "group-row")
@@ -214,6 +216,7 @@ func trackChanges() async throws {
         try await eventually { model.error != nil }
         #expect(model.changes == ["one": changes, "two": [.added]])
 
+        model.stop()
         let resumed = Dashboard(defaults: store, github: service)
         try await load(resumed, [extra, next])
         #expect(resumed.changes == model.changes)
@@ -222,6 +225,7 @@ func trackChanges() async throws {
         #expect(resumed.changes == model.changes)
         resumed.markRead([next], in: preset.id)
         #expect(resumed.changes == ["two": [.added]])
+        resumed.stop()
         let data = try #require(store.data(forKey: ChangeHistory.key(for: preset.id)))
         for value in ["sample-reviewer", "Example subject", "demo/project", "https://github.com"] {
             #expect(data.range(of: Data(value.utf8)) == nil)
@@ -274,7 +278,9 @@ func historyScope() async throws {
         #expect(store.data(forKey: key) == nil)
         try await load([row])
         #expect(model.changes.isEmpty)
-        #expect(store.data(forKey: key) != nil)
+        try await eventually {
+            store.data(forKey: key) != nil && store.data(forKey: ChangeHistory.key(for: other.id)) != nil
+        }
         model.delete(preset.id)
         #expect(store.data(forKey: key) == nil)
         #expect(store.data(forKey: ChangeHistory.key(for: other.id)) != nil)
@@ -302,6 +308,90 @@ func comparison() async throws {
         history.update([])
         history.update([samplePR("one")])
         #expect(history.changes["one"] == [.added])
+    }
+}
+
+@MainActor @Test("Identical results update the fetch metadata and reuse the listing until its inputs change")
+func reuseListing() async throws {
+    try await withStorage { store in
+        let service = Responses()
+        let model = Dashboard(defaults: store, github: service)
+        let id = try #require(model.selected?.id)
+        let first = samplePR("one")
+        let second = samplePR("two")
+        let updated = samplePR("one", ci: .success)
+        @MainActor func load(_ rows: [PullRequest], limited: Bool = false) async throws {
+            let count = await service.calls.count
+            model.refresh()
+            try await eventually { await service.calls.count == count + 1 }
+            await service.complete(limited: limited, items: rows)
+            try await eventually { !model.loading }
+        }
+        try await load([first])
+        let original = model.listing(filter: "", changesOnly: false)
+        try await load([updated, second])
+        let snapshot = try #require(model.result)
+        let timestamp = snapshot.timestamp
+        let current = model.listing(filter: "", changesOnly: false)
+        #expect(current !== original)
+        #expect(current.items == [updated, second])
+        try await load([updated, second], limited: true)
+        #expect(model.result === snapshot)
+        #expect(snapshot.timestamp > timestamp)
+        #expect(snapshot.limited)
+        #expect(model.listing(filter: "", changesOnly: false) === current)
+        #expect(model.changes == ["one": [.checks(.pending, .success)], "two": [.added]])
+        model.setGrouping(true)
+        #expect(model.listing(filter: "", changesOnly: false).groups.count == 1)
+        #expect(model.listing(filter: "absent", changesOnly: false).items.isEmpty)
+        let pending = model.listing(filter: "subject", changesOnly: true)
+        #expect(pending.items == [updated, second])
+        model.markRead([updated], in: id)
+        #expect(model.listing(filter: "subject", changesOnly: true).items == [second])
+        model.markRead([second], in: id)
+        #expect(model.listing(filter: "subject", changesOnly: true).items.isEmpty)
+        try await load([updated, second])
+        #expect(model.changes.isEmpty)
+        #expect(!snapshot.limited)
+        try await eventually {
+            var history = ChangeHistory(for: id, defaults: store)
+            guard store.data(forKey: ChangeHistory.key(for: id)) != nil else { return false }
+            return !history.update([updated, second]) && history.changes.isEmpty
+        }
+    }
+}
+
+@MainActor @Test("Pending writes cannot restore removed results after a query edit or deletion")
+func discardPendingWrites() async throws {
+    try await withStorage { store in
+        let service = Responses()
+        let model = Dashboard(defaults: store, github: service)
+        let presets = Array(model.settings.presets.prefix(2))
+        for (index, preset) in presets.enumerated() {
+            model.choose(preset.id)
+            model.refresh()
+            try await eventually { await service.calls.count == index + 1 }
+            await service.complete(items: [samplePR("one")])
+            try await eventually { !model.loading }
+            model.remember("one", for: preset)
+            model.remember("two", for: preset)
+            #expect(model.anchor(for: preset.id) == "two")
+            #expect(Dashboard(defaults: store).anchor(for: preset.id) == nil)
+            if index == 0 {
+                var edited = preset
+                edited.query += " draft:false"
+                #expect(model.save(edited))
+            } else {
+                model.delete(preset.id)
+            }
+        }
+        try await Task.sleep(for: .milliseconds(350))
+        model.stop()
+        let restored = Dashboard(defaults: store)
+        for preset in presets {
+            #expect(restored.anchor(for: preset.id) == nil)
+            #expect(store.data(forKey: ChangeHistory.key(for: preset.id)) == nil)
+        }
     }
 }
 
@@ -374,9 +464,24 @@ func repositoryListing() {
     #expect(grouped.groups.map(\.id) == ["z/ui", "a/ui", "a/api"])
     #expect(grouped.groups.map { $0.items.count } == [2, 2, 1])
     #expect(grouped.items == [items[0], items[2], items[1], items[4], items[3]])
+    var reads = 0
+    func readAnchor() -> String? {
+        reads += 1
+        return items[1].id
+    }
+    #expect(grouped.target(selected: items[2].id, offset: 1, anchor: readAnchor()) == items[1])
+    #expect(grouped.target(selected: items[0].id, offset: -1, anchor: readAnchor()) == items[0])
+    #expect(grouped.target(selected: items[3].id, offset: 1, anchor: readAnchor()) == items[3])
+    #expect(reads == 0)
+    #expect(grouped.target(selected: "missing", offset: 0, anchor: readAnchor()) == items[1])
+    #expect(reads == 1)
     let filtered = PRListing(items, filter: " FIX ", groupByRepository: true)
     #expect(filtered.groups.map(\.id) == ["z/ui", "a/api"])
     #expect(filtered.items == [items[2], items[3]])
+    #expect(filtered.target(selected: nil, offset: 1, anchor: readAnchor()) == items[2])
+    #expect(PRListing([], filter: "", groupByRepository: false)
+        .target(selected: nil, offset: 0, anchor: readAnchor()) == nil)
+    #expect(reads == 2)
     #expect(PRListing(items, filter: "#3", groupByRepository: true).groups.count == 2)
     #expect(PRListing(items, filter: "empty", groupByRepository: true).groups.isEmpty)
 }

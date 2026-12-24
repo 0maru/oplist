@@ -36,7 +36,9 @@ The first five presets cover your own PRs. Three additional [review searches](ht
 
 On upgrade, Oplist appends these presets once, preserving the current selection and skipping matching names or queries. Edit or delete them like any other preset, in the app or via MCP. Deleted presets stay deleted.
 
-Click **リポジトリ別** or press ⌘G to group PRs by repository. Each header shows the owner, repository name, and number of matching PRs. Repositories appear in the order of their first match. PRs within each repository keep their GitHub order. Filtering updates the counts and hides empty groups. Oplist remembers the layout and saves a separate scroll position for each layout in each preset.
+Click **リポジトリ別** or press ⌘G to group PRs by repository. Each header shows the owner, repository name, and number of matching PRs. Repositories appear in the order of their first match. PRs within each repository keep their GitHub order. Oplist remembers the layout and saves a separate scroll position for each layout in each preset.
+
+Press ⌘F to filter the current results by title, repository, or PR number. Typing selects the first match, updates the counts, and hides empty groups. Clear the filter or press Esc to return to your previous place in the list.
 
 - **Labels** appear below the PR title in both layouts. Each badge uses the label color from GitHub. Badges wrap on narrow windows. Hover over the row to read the full names.
 - **Approve** counts reviewers whose latest decisive review is an approval. Hover over the count to see GitHub usernames and approval times, or click to keep the panel open. Select an entry marked ↗ to open that review on GitHub. An approval with no available author still counts and appears as **ユーザー不明**. Check the PR on GitHub for branch rules and the final merge decision.
@@ -45,7 +47,7 @@ Click **リポジトリ別** or press ⌘G to group PRs by repository. Each head
 
 The **レビュー依頼中** section in the Approve panel lists outstanding GitHub review requests, even when the approval count is zero. Team requests appear once under the team's name. If someone with an existing approval has been asked to review again, their pending entry is marked **再依頼**. Pending requests never increase the approval count. Oplist loads up to 100 requests per PR and shows how many more are available on GitHub.
 
-Approval, review request, and CI details load with the list. Hovering and clicking either indicator make no API requests. Press ⌘R for a fresh snapshot or Esc to close the panel.
+Approval, review request, and CI details load with the list. Hovering and clicking either indicator make no API requests. Press ⌘R for a fresh snapshot or Esc to close the panel. When the results are unchanged, the refresh time still advances and the list keeps its position.
 
 Only the selected preset refreshes automatically. Use the bottom menu to turn polling off or set it to 1, 3, 5, or 15 minutes. The default is one minute after each request finishes. A failed refresh leaves the last successful results visible with an error message. The pin keeps the window above other windows.
 

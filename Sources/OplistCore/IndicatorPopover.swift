@@ -1,39 +1,73 @@
-package struct IndicatorPopover {
-    package enum Transition {
-        case show, hide
+import Observation
 
-        // Leave enough time to cross the gap between the status and the popover.
-        package var delay: Duration { self == .show ? .milliseconds(280) : .milliseconds(450) }
-    }
+/// One delay and one open panel for the whole list.
+@MainActor @Observable
+package final class IndicatorPopover {
+    package struct Target: Equatable, Sendable {
+        package enum Kind: Sendable { case approval, ci, changes }
+        package let id: String
+        package let kind: Kind
 
-    package var overIndicator = false
-    package var overDetails = false
-    private var pinned = false
-    package var isPresented = false {
-        didSet {
-            if !isPresented {
-                overIndicator = false
-                overDetails = false
-                pinned = false
-            }
+        package init(_ id: String, _ kind: Kind) {
+            self.id = id
+            self.kind = kind
         }
     }
 
-    package init() {}
+    package private(set) var presented: Target?
+    @ObservationIgnored private var hovered: Target?
+    @ObservationIgnored private var overDetails = false
+    @ObservationIgnored private var pinned = false
+    @ObservationIgnored private var transition: Task<Void, Never>?
+    private let sleep: @Sendable (Duration) async throws -> Void
 
-    package var pending: Transition? {
-        let active = overIndicator || overDetails || pinned
-        guard active != isPresented else { return nil }
-        return active ? .show : .hide
+    package init(sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+        self.sleep = sleep
     }
 
-    package mutating func pin() {
+    package func hover(_ target: Target, inside: Bool) {
+        guard inside || hovered == target else { return }
+        hovered = inside ? target : nil
+        schedule()
+    }
+
+    package func hoverDetails(_ target: Target, inside: Bool) {
+        guard presented == target else { return }
+        overDetails = inside
+        schedule()
+    }
+
+    package func pin(_ target: Target) {
+        transition?.cancel()
         pinned = true
-        isPresented = true
+        overDetails = false
+        presented = target
     }
 
-    package mutating func apply(_ transition: Transition) {
-        guard pending == transition else { return }
-        isPresented = transition == .show
+    package func dismiss(_ target: Target) {
+        guard presented == target else { return }
+        if hovered == target { hovered = nil }
+        pinned = false
+        overDetails = false
+        presented = nil
+        schedule()
+    }
+
+    package func remove(_ target: Target) {
+        if hovered == target { hover(target, inside: false) }
+        dismiss(target)
+    }
+
+    private func schedule() {
+        transition?.cancel()
+        guard !pinned, !overDetails, hovered != presented else { return }
+        // Allow the pointer to cross the gap between an indicator and its links.
+        let target = hovered
+        transition = Task { [weak self, sleep] in
+            do { try await sleep(target == nil ? .milliseconds(450) : .milliseconds(280)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            self?.presented = target
+        }
     }
 }

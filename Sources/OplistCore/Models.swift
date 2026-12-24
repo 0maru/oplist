@@ -138,7 +138,7 @@ public struct PullRequest: Identifiable, Equatable, Sendable {
 }
 
 /// Section order follows the first matching PR. Navigation uses the same row order as the view.
-public struct PRListing: Sendable {
+public final class PRListing: Sendable {
     public struct Group: Identifiable, Sendable {
         public let id: String
         public fileprivate(set) var items: [PullRequest]
@@ -146,6 +146,7 @@ public struct PRListing: Sendable {
 
     public let items: [PullRequest]
     public let groups: [Group]
+    private let positions: [String: Int]
 
     public init(_ results: [PullRequest], filter: String, groupByRepository: Bool) {
         let term = filter.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -154,23 +155,35 @@ public struct PRListing: Sendable {
             row.repository.localizedCaseInsensitiveContains(term) ||
             "#\(row.number)".contains(term)
         }
-        guard groupByRepository else {
+        if groupByRepository {
+            var sections = [Group]()
+            var indices = [String: Int]()
+            for row in matches {
+                if let index = indices[row.repository] {
+                    sections[index].items.append(row)
+                } else {
+                    indices[row.repository] = sections.count
+                    sections.append(Group(id: row.repository, items: [row]))
+                }
+            }
+            groups = sections
+            items = sections.flatMap(\.items)
+        } else {
             groups = []
             items = matches
-            return
         }
-        var sections = [Group]()
-        var indices = [String: Int]()
-        for row in matches {
-            if let index = indices[row.repository] {
-                sections[index].items.append(row)
-            } else {
-                indices[row.repository] = sections.count
-                sections.append(Group(id: row.repository, items: [row]))
-            }
+        positions = Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.element.id, $0.offset) })
+    }
+
+    public func contains(_ id: String) -> Bool { positions[id] != nil }
+
+    /// With no selection the first keystroke selects the visible anchor.
+    public func target(selected: String?, offset: Int, anchor: @autoclosure () -> String?) -> PullRequest? {
+        guard !items.isEmpty else { return nil }
+        if let selected, let index = positions[selected] {
+            return items[min(max(0, index + offset), items.count - 1)]
         }
-        groups = sections
-        items = sections.flatMap(\.items)
+        return items[anchor().flatMap { positions[$0] } ?? 0]
     }
 }
 

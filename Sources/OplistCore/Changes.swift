@@ -70,24 +70,21 @@ private struct Baseline: Codable, Equatable {
 }
 
 /// One history per saved query. Polling never acknowledges a change.
-struct ChangeHistory {
+struct ChangeHistory: Sendable {
     private var baselines: [String: Baseline]?
     private(set) var changes: [String: [PRChange]] = [:]
-    private let defaults: UserDefaults
-    private let key: String
 
     static func key(for id: UUID) -> String { "dashboard.changes.v1." + id.uuidString }
 
     init(for id: UUID, defaults: UserDefaults) {
-        self.defaults = defaults
-        key = Self.key(for: id)
-        baselines = defaults.data(forKey: key).flatMap {
+        baselines = defaults.data(forKey: Self.key(for: id)).flatMap {
             try? PropertyListDecoder().decode([String: Baseline].self, from: $0)
         }
     }
 
-    mutating func update(_ rows: [PullRequest]) {
+    @discardableResult mutating func update(_ rows: [PullRequest]) -> Bool {
         var retained = [String: Baseline]()
+        retained.reserveCapacity(rows.count)
         changes.removeAll(keepingCapacity: true)
         for row in rows {
             if var baseline = baselines?[row.id] {
@@ -102,25 +99,23 @@ struct ChangeHistory {
             }
         }
         // Drop entries that no longer match, keeping storage bounded by the search limit.
-        if baselines != retained {
-            baselines = retained
-            save()
-        }
+        guard baselines != retained else { return false }
+        baselines = retained
+        return true
     }
 
-    mutating func acknowledge(_ rows: [PullRequest]) {
+    mutating func acknowledge(_ rows: [PullRequest]) -> Bool {
         var changed = false
         for row in rows {
             guard changes.removeValue(forKey: row.id) != nil else { continue }
             baselines?[row.id] = Baseline(row)
             changed = true
         }
-        if changed { save() }
+        return changed
     }
 
-    private func save() {
-        if let baselines, let data = try? PropertyListEncoder().encode(baselines) {
-            defaults.set(data, forKey: key)
-        }
+    func encoded() -> Data? {
+        guard let baselines else { return nil }
+        return try? PropertyListEncoder().encode(baselines)
     }
 }
