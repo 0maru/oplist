@@ -2,12 +2,11 @@ import SwiftUI
 import OplistCore
 
 struct PRList: View {
-    private enum ScrollTarget { case start }
-
     let desk: Desk
     let preset: Preset
     let listing: PRListing
     private var grouped: Bool { !listing.groups.isEmpty }
+    private var headerHeight: CGFloat { grouped ? 34 : 0 }
     let compact: Bool
     @State private var top: String?
     @State private var contentWidth: CGFloat?
@@ -57,7 +56,7 @@ struct PRList: View {
             }
             ScrollViewReader { reader in
                 ScrollView {
-                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                    LazyVStack(spacing: -headerHeight, pinnedViews: [.sectionHeaders]) {
                         if grouped {
                             ForEach(listing.groups) { group in
                                 Section {
@@ -74,7 +73,6 @@ struct PRList: View {
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width in
                         if width > 0 { contentWidth = width }
                     }
-                    .id(ScrollTarget.start)
                 }
                 .scrollPosition(id: $top, anchor: .top)
                 .onChange(of: top) {
@@ -86,12 +84,8 @@ struct PRList: View {
                 .onDisappear { desk.dashboard.flushAnchors() }
                 .onChange(of: desk.filter) {
                     let stored = rememberPosition ? desk.dashboard.anchor(for: preset.id) : nil
-                    if let stored, listing.contains(stored), stored != listing.items.first?.id {
-                        reader.scrollTo(stored, anchor: .top)
-                    } else if top != listing.items.first?.id {
-                        // Include the pinned repository header above the first match.
-                        reader.scrollTo(ScrollTarget.start, anchor: .top)
-                    }
+                    let first = stored.flatMap { listing.contains($0) ? $0 : nil } ?? listing.items.first?.id
+                    if let first { reader.scrollTo(first, anchor: .top) }
                 }
                 .onChange(of: desk.scrollRequest) {
                     if let id = desk.selectedRow { reader.scrollTo(id) }
@@ -101,12 +95,18 @@ struct PRList: View {
     }
 
     private func rows(_ items: [PullRequest]) -> some View {
-        ForEach(items) { pr in
+        let beforeHeader = items.last?.id == listing.items.last?.id ? nil : items.last?.id
+        return ForEach(items) { pr in
             PRRow(pr: pr, desk: desk, presetID: preset.id, popup: popup, compact: compact,
                   byUpdate: byUpdate, grouped: grouped, selected: desk.selectedRow == pr.id,
                   rule: desk.dashboard.settings.firstRule(for: pr.labels), separateBadge: (contentWidth ?? 0) >= 760,
                   changes: desk.dashboard.changes[pr.id] ?? [])
-                .equatable().id(pr.id)
+                .equatable()
+                // Include the pinned header in the scroll target. Negative stack spacing
+                // cancels this inset between rows, except where the next header belongs.
+                .padding(.top, headerHeight)
+                .padding(.bottom, pr.id == beforeHeader ? headerHeight : 0)
+                .id(pr.id)
         }
     }
 
@@ -127,7 +127,7 @@ struct PRList: View {
                 .background(.quaternary, in: Capsule()).fixedSize()
             Spacer(minLength: 0)
         }
-        .frame(height: 34).padding(.horizontal, 18)
+        .frame(height: headerHeight).padding(.horizontal, 18)
         .background(Color(nsColor: .windowBackgroundColor))
         .overlay(alignment: .bottom) { Color(nsColor: .separatorColor).opacity(0.5).frame(height: 0.5) }
         .help(group.id)
